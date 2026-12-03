@@ -666,6 +666,7 @@ impl App {
             is_pristine_mode: false,
             is_single_file_view: false,
             revealed_reviewed_file: None,
+            revealed_remote_thread: None,
             revealed_reviewed_hunk: None,
             primed_walk_next: false,
             primed_walk_prev: false,

@@ -1521,12 +1521,20 @@ pub struct App {
     /// A collapsed file (reviewed, generated, or collapsed with `Space`) whose
     /// body is temporarily expanded after opening a comment from the summary
     /// view. The persisted reviewed marker is left untouched; this is only a
-    /// presentation override for continuous view.
+    /// presentation override for continuous view. A file hidden by
+    /// `:set noreviewed` or an include/exclude pattern is shown while it is
+    /// revealed (see [`App::file_passes_filter`]).
     pub revealed_reviewed_file: Option<PathBuf>,
     /// A reviewed hunk whose body is temporarily expanded after opening a
     /// comment from the summary view. The persisted reviewed marker is left
     /// untouched; this is only a presentation override.
     pub revealed_reviewed_hunk: Option<(PathBuf, String)>,
+    /// The id of a remote review thread drawn after a summary jump although
+    /// `:comments` hides it (a resolved or outdated thread under the default
+    /// `unresolved`). Only a presentation override: the persisted visibility
+    /// is left alone. Replaced by the next summary jump and cleared when
+    /// `:comments` changes.
+    pub revealed_remote_thread: Option<String>,
     /// Set when `j` (or down arrow) tries to overflow past the last line
     /// of the current file in single-file view. The first overflow press
     /// arms the flag and parks the cursor on max; a deliberate second
@@ -2133,10 +2141,39 @@ pub enum SummaryCommentTarget {
         side: LineSide,
         comment_id: String,
     },
+    /// A remote review thread, by its forge id. The jump draws it even when
+    /// `:comments` hides it (see [`App::revealed_remote_thread`]).
+    RemoteThread {
+        thread_id: String,
+    },
+    /// A remote review summary (a PR review body), by its forge id.
+    RemoteSummary {
+        summary_id: String,
+    },
+    /// A PR conversation comment. These carry no id, so they are found by
+    /// their permalink, falling back to their position.
+    IssueComment {
+        index: usize,
+        url: Option<String>,
+    },
+}
+
+/// Which comments the summary view lists.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum SummaryScope {
+    /// Local drafts not yet submitted: the only ones `dd` can delete.
+    #[default]
+    Pending,
+    /// Every comment: local ones (submitted too), remote review threads
+    /// whatever `:comments` shows, remote review summaries and PR
+    /// conversation comments.
+    All,
 }
 
 #[derive(Debug, Default)]
 pub struct SummaryState {
+    /// Kept across openings for the rest of the run; `a` switches it.
+    pub scope: SummaryScope,
     pub selected_comment: usize,
     pub scroll_offset: usize,
     pub viewport_height: usize,
@@ -2144,7 +2181,8 @@ pub struct SummaryState {
     /// Exclusive rendered-line ranges for each pending comment.
     pub comment_ranges: Vec<(usize, usize)>,
     /// Stable deletion identities, including comments without a jump target.
-    pub comment_ids: Vec<String>,
+    /// `None` for a read-only entry: a remote comment or a submitted draft.
+    pub comment_ids: Vec<Option<String>>,
     /// Stable jump targets in the same order as `comment_ranges`.
     /// A target is absent when the comment is hidden by the current diff,
     /// commit selection, or file-tree filters.

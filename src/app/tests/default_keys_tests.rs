@@ -393,6 +393,7 @@ fn summary() -> Vec<Row> {
         bind([ch('j'), code(Down)], A::CursorDown(1)),
         bind([ch('k'), code(Up)], A::CursorUp(1)),
         bind([code(Enter)], A::SubmitInput),
+        bind([ch('a')], A::SummaryToggleScope),
         bind([ctrl('d')], A::HalfPageDown),
         bind([ctrl('u')], A::HalfPageUp),
         bind([ctrl('f'), code(PageDown)], A::PageDown),

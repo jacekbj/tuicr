@@ -177,6 +177,18 @@ impl App {
         self.summary_state.selection_needs_scroll = true;
     }
 
+    /// Switch the summary between pending drafts and every comment. The
+    /// selection starts over at the first entry of the new list.
+    pub fn toggle_summary_scope(&mut self) {
+        self.summary_state.scope = match self.summary_state.scope {
+            SummaryScope::Pending => SummaryScope::All,
+            SummaryScope::All => SummaryScope::Pending,
+        };
+        self.summary_state.selected_comment = 0;
+        self.summary_state.scroll_offset = 0;
+        self.summary_state.selection_needs_scroll = true;
+    }
+
     pub fn exit_summary_mode(&mut self) {
         self.input_mode = InputMode::Normal;
         self.summary_state.comment_ranges.clear();
@@ -189,7 +201,7 @@ impl App {
         &mut self,
         comment_ranges: Vec<(usize, usize)>,
         targets: Vec<Option<SummaryCommentTarget>>,
-        comment_ids: Vec<String>,
+        comment_ids: Vec<Option<String>>,
         total_lines: usize,
         viewport_height: usize,
     ) {

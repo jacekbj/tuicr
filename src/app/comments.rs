@@ -14,6 +14,15 @@ enum SummaryAnnotationTarget {
         side: LineSide,
         comment_idx: usize,
     },
+    RemoteThread {
+        thread_idx: usize,
+    },
+    RemoteSummary {
+        summary_idx: usize,
+    },
+    IssueComment {
+        comment_idx: usize,
+    },
 }
 
 impl App {
@@ -26,17 +35,10 @@ impl App {
         if !self.forge_review_summaries.is_empty() || !self.session.review_comments.is_empty() {
             return true;
         }
-        let visibility = self.session.remote_comments_visibility;
-        if matches!(
-            visibility,
-            crate::forge::remote_comments::PrCommentsVisibility::Hide
-        ) {
-            return false;
-        }
         self.forge_review_threads
             .iter()
             .filter(|thread| thread.line.is_none())
-            .any(|thread| visibility.render_decision(thread).is_some())
+            .any(|thread| self.remote_thread_render_decision(thread).is_some())
     }
 
     /// Whether the `═══ Review Comments ═══` section header should render.
@@ -158,10 +160,7 @@ impl App {
             }
             CommentNavigatorKey::Remote { thread_idx } => {
                 let thread = self.forge_review_threads.get(thread_idx)?;
-                let muted = self
-                    .session
-                    .remote_comments_visibility
-                    .render_decision(thread)?;
+                let muted = self.remote_thread_render_decision(thread)?;
                 let side = match thread.side {
                     crate::forge::remote_comments::RemoteCommentSide::Right => LineSide::New,
                     crate::forge::remote_comments::RemoteCommentSide::Left => LineSide::Old,
@@ -308,6 +307,7 @@ impl App {
     pub fn jump_to_summary_comment(&mut self, target: SummaryCommentTarget) -> bool {
         let mut target_file = None;
         let mut target_hunk = None;
+        let mut reveal_thread = None;
 
         let resolved = match target {
             SummaryCommentTarget::Review { comment_id } => {
@@ -373,15 +373,8 @@ impl App {
                     return false;
                 };
 
-                target_hunk = self.diff_files[file_idx]
-                    .hunks
-                    .iter()
-                    .position(|hunk| {
-                        hunk.lines.iter().any(|diff_line| match side {
-                            LineSide::Old => diff_line.old_lineno == Some(line),
-                            LineSide::New => diff_line.new_lineno == Some(line),
-                        })
-                    })
+                target_hunk = self
+                    .hunk_containing_line(file_idx, line, side)
                     .map(|hunk_idx| (file_idx, hunk_idx));
                 target_file = Some(file_idx);
                 SummaryAnnotationTarget::Line {
@@ -391,21 +384,91 @@ impl App {
                     comment_idx,
                 }
             }
+            SummaryCommentTarget::RemoteThread { thread_id } => {
+                let Some(thread_idx) = self
+                    .forge_review_threads
+                    .iter()
+                    .position(|thread| thread.id == thread_id)
+                else {
+                    self.set_warning("That remote thread no longer exists");
+                    return false;
+                };
+                let thread = &self.forge_review_threads[thread_idx];
+                // A thread without a line renders with the review-level
+                // threads at the top; one with a line renders in its file.
+                if let Some(line) = thread.line {
+                    let Some(file_idx) = self
+                        .diff_files
+                        .iter()
+                        .position(|file| *file.display_path().to_string_lossy() == thread.path)
+                    else {
+                        self.set_warning("That thread's file is not in the diff");
+                        return false;
+                    };
+                    let side = match thread.side {
+                        crate::forge::remote_comments::RemoteCommentSide::Right => LineSide::New,
+                        crate::forge::remote_comments::RemoteCommentSide::Left => LineSide::Old,
+                    };
+                    target_hunk = self
+                        .hunk_containing_line(file_idx, line, side)
+                        .map(|hunk_idx| (file_idx, hunk_idx));
+                    target_file = Some(file_idx);
+                }
+                reveal_thread = Some(thread_id);
+                SummaryAnnotationTarget::RemoteThread { thread_idx }
+            }
+            SummaryCommentTarget::RemoteSummary { summary_id } => {
+                let Some(summary_idx) = self
+                    .forge_review_summaries
+                    .iter()
+                    .position(|summary| summary.id == summary_id)
+                else {
+                    self.set_warning("That review summary no longer exists");
+                    return false;
+                };
+                SummaryAnnotationTarget::RemoteSummary { summary_idx }
+            }
+            SummaryCommentTarget::IssueComment { index, url } => {
+                let comments = self
+                    .pr_info
+                    .as_ref()
+                    .map(|info| info.issue_comments.as_slice())
+                    .unwrap_or_default();
+                let comment_idx = match url {
+                    Some(url) => comments
+                        .iter()
+                        .position(|comment| comment.url.as_deref() == Some(url.as_str())),
+                    None => (index < comments.len()).then_some(index),
+                };
+                let Some(comment_idx) = comment_idx else {
+                    self.set_warning("That PR comment no longer exists");
+                    return false;
+                };
+                SummaryAnnotationTarget::IssueComment { comment_idx }
+            }
         };
 
         let previous_file_idx = self.diff_state.current_file_idx;
         let previous_single_file_view = self.is_single_file_view;
         let previous_revealed_file = self.revealed_reviewed_file.clone();
         let previous_revealed_hunk = self.revealed_reviewed_hunk.clone();
+        let previous_revealed_thread = self.revealed_remote_thread.clone();
 
         self.is_single_file_view = false;
         self.revealed_reviewed_file = None;
         self.revealed_reviewed_hunk = None;
+        self.revealed_remote_thread = reveal_thread;
         if let Some(file_idx) = target_file {
             self.diff_state.current_file_idx = file_idx;
-            // Reveal whatever collapsed the target: a reviewed mark, a
-            // generated attribute, or a `Space` override.
-            self.reveal_file_if_collapsed(file_idx);
+            if self.file_idx_passes_filter(file_idx) {
+                // Reveal whatever collapsed the target: a reviewed mark, a
+                // generated attribute, or a `Space` override.
+                self.reveal_file_if_collapsed(file_idx);
+            } else {
+                // Hidden by `:set noreviewed` or a pattern: show it for the
+                // jump, leaving the filter as it is.
+                self.reveal_reviewed_file(file_idx);
+            }
         }
         if let Some((file_idx, hunk_idx)) = target_hunk
             && self.is_hunk_reviewed(file_idx, hunk_idx)
@@ -453,6 +516,25 @@ impl App {
                             && side == candidate_side
                             && comment_idx == candidate_comment
                     }
+                    (
+                        SummaryAnnotationTarget::RemoteThread { thread_idx },
+                        AnnotatedLine::RemoteThreadLine {
+                            thread_idx: candidate,
+                            ..
+                        },
+                    ) => thread_idx == candidate,
+                    (
+                        SummaryAnnotationTarget::RemoteSummary { summary_idx },
+                        AnnotatedLine::RemoteReviewSummaryLine {
+                            summary_idx: candidate,
+                        },
+                    ) => summary_idx == candidate,
+                    (
+                        SummaryAnnotationTarget::IssueComment { comment_idx },
+                        AnnotatedLine::IssueComment {
+                            comment_idx: candidate,
+                        },
+                    ) => comment_idx == candidate,
                     _ => false,
                 });
 
@@ -461,6 +543,7 @@ impl App {
             self.is_single_file_view = previous_single_file_view;
             self.revealed_reviewed_file = previous_revealed_file;
             self.revealed_reviewed_hunk = previous_revealed_hunk;
+            self.revealed_remote_thread = previous_revealed_thread;
             self.rebuild_annotations();
             self.set_warning("That comment is hidden by the current diff or filters");
             return false;
@@ -471,6 +554,25 @@ impl App {
         self.focused_panel = FocusedPanel::Diff;
         self.exit_summary_mode();
         true
+    }
+
+    /// The hunk of `file_idx` holding `line` on `side`, if any.
+    pub(crate) fn hunk_containing_line(
+        &self,
+        file_idx: usize,
+        line: u32,
+        side: LineSide,
+    ) -> Option<usize> {
+        self.diff_files
+            .get(file_idx)?
+            .hunks
+            .iter()
+            .position(|hunk| {
+                hunk.lines.iter().any(|diff_line| match side {
+                    LineSide::Old => diff_line.old_lineno == Some(line),
+                    LineSide::New => diff_line.new_lineno == Some(line),
+                })
+            })
     }
 
     pub fn next_comment(&mut self) {
@@ -718,11 +820,7 @@ impl App {
                     .to_string_lossy();
                 self.forge_review_threads.iter().position(|thread| {
                     thread.path == path
-                        && self
-                            .session
-                            .remote_comments_visibility
-                            .render_decision(thread)
-                            .is_some()
+                        && self.remote_thread_render_decision(thread).is_some()
                         && match thread.side {
                             RemoteCommentSide::Left => thread.line == *old_lineno,
                             RemoteCommentSide::Right => thread.line == *new_lineno,
@@ -749,7 +847,7 @@ impl App {
 
     /// Delete the selected draft by identity, even when its diff location is gone.
     pub fn delete_selected_summary_comment(&mut self) -> bool {
-        let Some(comment_id) = self
+        let Some(Some(comment_id)) = self
             .summary_state
             .comment_ids
             .get(self.summary_state.selected_comment)
@@ -764,6 +862,17 @@ impl App {
         }
         self.summary_state.selection_needs_scroll = true;
         true
+    }
+
+    /// Whether the selected summary entry is a remote comment or a submitted
+    /// draft, which `dd` must leave alone.
+    pub fn summary_selection_is_read_only(&self) -> bool {
+        matches!(
+            self.summary_state
+                .comment_ids
+                .get(self.summary_state.selected_comment),
+            Some(None)
+        )
     }
 
     fn delete_comment(&mut self, location: &CommentLocation) -> bool {

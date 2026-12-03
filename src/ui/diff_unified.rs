@@ -10,7 +10,6 @@ use ratatui::{
 use unicode_width::UnicodeWidthStr;
 
 use crate::app::{App, FocusedPanel, InputMode, WrapStyle};
-use crate::forge::remote_comments::PrCommentsVisibility;
 use crate::model::{LineOrigin, LineRange, LineSide};
 use crate::theme::Theme;
 use crate::ui::comment_panel;
@@ -984,16 +983,12 @@ fn render_remote_threads_for_anchor(
     side: LineSide,
     comment_bars: &mut Vec<crate::ui::diff_view::CommentBarAnchor>,
 ) {
-    let visibility = app.session.remote_comments_visibility;
-    if matches!(visibility, PrCommentsVisibility::Hide) {
-        return;
-    }
     if app.forge_review_threads.is_empty() {
         return;
     }
     let target_path = file_path.to_string_lossy();
     for thread in &app.forge_review_threads {
-        let Some(muted) = visibility.render_decision(thread) else {
+        let Some(muted) = app.remote_thread_render_decision(thread) else {
             continue;
         };
         if thread.path != *target_path {

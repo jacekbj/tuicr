@@ -303,7 +303,7 @@ In command mode,
 | `:clipq` | Copy review to clipboard and quit without saving, like `:q!` (stays open when nothing was copied) |
 | `:file <path>` | Write the same review to `<path>`, replacing any file there (`~/` means home) |
 | `:copy-url` | Copy the open PR URL to clipboard (PR mode) |
-| `:summary` | Show all pending local-draft comments; `j`/`k` select, `dd` deletes, and `Enter` jumps |
+| `:summary` | Show all pending local-draft comments, or with `a` every comment of the review; `j`/`k` select, `dd` deletes, and `Enter` jumps |
 | `:diff` | Toggle diff view (unified / side-by-side) |
 | `:theme` | Open the runtime theme picker (live preview; `/` filters, `Enter` keeps it for the session, `Esc` reverts) |
 | `:theme <name>` | Apply `<name>` for this session directly, without opening the picker |
@@ -371,10 +371,21 @@ or previous comment and `g`/`G` to select the first or last; the view scrolls au
 keep the selection visible. `Ctrl-d`/`Ctrl-u` and `Ctrl-f`/`Ctrl-b` (or `PageDown`/`PageUp`)
 scroll by half or full pages. `Enter` returns to the continuous diff and jumps to the selected
 comment, leaving single-file view if necessary, while `Esc` or `q` returns without jumping. Reviewed files and hunks are revealed for the jump without
-losing their reviewed state.
+losing their reviewed state, and so is a file hidden by `:set noreviewed` or an `i`/`e`
+pattern: it stays on screen until the next summary jump, with the setting unchanged.
 Press `dd` to delete the selected local draft, including comments whose original file or line
 is absent from the current diff. Other comments are kept. Return with `Esc` and use `:w` to
 save the deletion, following the existing diff-view deletion workflow.
+
+`a` switches the summary between **Pending** (local drafts not yet submitted, the default) and
+**All**, and the choice holds until tuicr exits. All lists every comment in diff order: remote
+review summaries, review-level comments and threads and PR conversation comments first, then each
+file's comments and remote threads by line. It includes submitted local comments and every
+remote thread whatever `:comments` shows; resolved threads are dimmed, and outdated ones are
+labelled but not dimmed. `Enter` jumps to any of them. A thread that `:comments` hides is drawn
+on its own for the jump, until the next summary jump or `:comments` command; `:comments` itself is
+unchanged. A thread on a file the diff lacks is listed but cannot be jumped to. Remote and
+submitted comments are read-only, so `dd` leaves them alone.
 
 The theme picker lists every bundled theme plus any local `*.toml` themes in the theme directory.
 `j`/`k` move the selection and immediately repaint the UI with that theme (live preview) without

@@ -30,6 +30,7 @@ mod sessions_tab_delete_tests;
 mod single_file_view_tests;
 mod stage_marks_tests;
 mod submit_flow_tests;
+mod summary_all_scope_tests;
 mod target_selector_tests;
 mod theme_picker_tests;
 mod tree_tests;

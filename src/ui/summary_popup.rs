@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use ratatui::{
     Frame,
@@ -8,16 +8,33 @@ use ratatui::{
     widgets::{Block, Borders, Paragraph},
 };
 
-use crate::app::{App, SummaryCommentTarget};
+use crate::app::{App, SummaryCommentTarget, SummaryScope};
+use crate::forge::remote_comments::{RemoteCommentSide, RemoteReviewSummary, RemoteReviewThread};
+use crate::forge::traits::PullRequestIssueComment;
 use crate::model::{Comment, LineSide};
 use crate::slug::short_sha;
 use crate::ui::styles;
 use crate::ui::text_utils::wrap_spans;
 
-struct PendingComment<'a> {
+/// What one summary entry shows.
+enum EntryBody<'a> {
+    /// A comment of the local review session: a draft, or one already
+    /// submitted (All scope only).
+    Local(&'a Comment),
+    /// A remote review thread: the root comment and its replies.
+    Thread(&'a RemoteReviewThread),
+    /// A remote review summary (the body of a submitted PR review).
+    ReviewSummary(&'a RemoteReviewSummary),
+    /// A PR conversation comment.
+    Conversation(&'a PullRequestIssueComment),
+}
+
+struct SummaryEntry<'a> {
     location: String,
-    comment: &'a Comment,
+    body: EntryBody<'a>,
     target: Option<SummaryCommentTarget>,
+    /// The id `dd` deletes by; `None` for a read-only entry.
+    delete_id: Option<String>,
 }
 
 struct SummaryRenderedLine {
@@ -45,18 +62,26 @@ struct SummaryContent {
     lines: Vec<SummaryRenderedLine>,
     comment_ranges: Vec<(usize, usize)>,
     targets: Vec<Option<SummaryCommentTarget>>,
-    comment_ids: Vec<String>,
+    comment_ids: Vec<Option<String>>,
 }
 
-/// Render every pending local draft in the active review session. Unlike the
-/// diff and comment navigator, this intentionally ignores file-tree and commit
-/// filters: the summary is the place to audit all work that is still local.
+/// Render the summary view: every pending local draft, or with the All scope
+/// every comment of the review, local and remote. Unlike the diff and comment
+/// navigator, this intentionally ignores file-tree filters, collapsed reviewed
+/// files and `:comments`: the summary is the place to read back through
+/// comments that are out of sight, and its Enter jump reveals them.
 pub fn render_summary(frame: &mut Frame, app: &mut App, area: Rect) {
-    let pending = collect_pending_comments(app);
-    let pending_count = pending.len();
-    let title = format!(
-        " Pending Comments ({pending_count}) — j/k select, dd delete, Enter to jump, Esc to return "
-    );
+    let scope = app.summary_state.scope;
+    let entries = collect_entries(app, scope);
+    let count = entries.len();
+    let title = match scope {
+        SummaryScope::Pending => format!(
+            " Pending Comments ({count}) — a all, j/k select, dd delete, Enter to jump, Esc to return "
+        ),
+        SummaryScope::All => format!(
+            " All Comments ({count}) — a pending, j/k select, dd delete, Enter to jump, Esc to return "
+        ),
+    };
     let block = Block::default()
         .title(title)
         .title_alignment(Alignment::Center)
@@ -71,8 +96,8 @@ pub fn render_summary(frame: &mut Frame, app: &mut App, area: Rect) {
         comment_ranges,
         targets,
         comment_ids,
-    } = summary_lines(app, &pending, inner.width as usize);
-    drop(pending);
+    } = summary_lines(app, scope, &entries, inner.width as usize);
+    drop(entries);
 
     // The summary replaces the diff renderer, so keep the shared view geometry
     // current for annotation wrapping and the subsequent Enter jump.
@@ -138,12 +163,36 @@ pub fn render_summary(frame: &mut Frame, app: &mut App, area: Rect) {
     }
 }
 
-fn collect_pending_comments(app: &App) -> Vec<PendingComment<'_>> {
-    let mut pending = Vec::new();
+/// The entries of `scope`, in the order the diff shows them: review-level
+/// comments first (remote review summaries, local review comments, remote
+/// threads without a line, PR conversation comments), then each file by
+/// path, its file comments before its line comments and threads by line.
+///
+/// A target is `None` only when nothing in the diff can show the comment:
+/// its file or line is not in the diff, or the commit selection hides it.
+/// A file hidden by a filter or collapsed as reviewed still gets a target,
+/// because the jump reveals it.
+fn collect_entries(app: &App, scope: SummaryScope) -> Vec<SummaryEntry<'_>> {
+    let all = scope == SummaryScope::All;
+    let mut entries = Vec::new();
+
+    if all {
+        for summary in &app.forge_review_summaries {
+            entries.push(SummaryEntry {
+                location: "Review".to_string(),
+                body: EntryBody::ReviewSummary(summary),
+                target: Some(SummaryCommentTarget::RemoteSummary {
+                    summary_id: summary.id.clone(),
+                }),
+                delete_id: None,
+            });
+        }
+    }
 
     for comment in &app.session.review_comments {
-        push_if_pending(
-            &mut pending,
+        push_local(
+            &mut entries,
+            all,
             "Review summary".to_string(),
             comment,
             app.comment_visible(comment)
@@ -153,75 +202,167 @@ fn collect_pending_comments(app: &App) -> Vec<PendingComment<'_>> {
         );
     }
 
-    let mut files: Vec<_> = app.session.files.iter().collect();
-    files.sort_by_key(|(path, _)| path.as_os_str().to_os_string());
-    for (path, review) in files {
-        let path_display = path.to_string_lossy().into_owned();
-        let diff_file = app
-            .diff_files
+    if all {
+        for thread in app
+            .forge_review_threads
             .iter()
-            .find(|file| file.display_path() == path);
-        let file_is_visible = diff_file.is_some_and(|file| app.file_passes_filter(file));
-        for comment in &review.file_comments {
-            push_if_pending(
-                &mut pending,
-                path_display.clone(),
-                comment,
-                (file_is_visible && app.comment_visible(comment)).then(|| {
-                    SummaryCommentTarget::File {
-                        path: path.clone(),
-                        comment_id: comment.id.clone(),
-                    }
-                }),
-            );
+            .filter(|thread| thread.line.is_none())
+        {
+            let location = if thread.path.is_empty() {
+                "Review".to_string()
+            } else {
+                thread.path.clone()
+            };
+            entries.push(thread_entry(location, thread));
         }
-
-        let mut line_comments: Vec<_> = review.line_comments.iter().collect();
-        line_comments.sort_by_key(|(line, _)| *line);
-        for (line, comments) in line_comments {
-            for comment in comments {
-                let side = comment.side.unwrap_or_default();
-                let line_is_visible = diff_file.is_some_and(|file| {
-                    file.hunks.iter().any(|hunk| {
-                        hunk.lines.iter().any(|diff_line| match side {
-                            LineSide::Old => diff_line.old_lineno == Some(*line),
-                            LineSide::New => diff_line.new_lineno == Some(*line),
-                        })
-                    })
+        if let Some(info) = &app.pr_info {
+            for (index, comment) in info.issue_comments.iter().enumerate() {
+                entries.push(SummaryEntry {
+                    location: "PR conversation".to_string(),
+                    body: EntryBody::Conversation(comment),
+                    target: Some(SummaryCommentTarget::IssueComment {
+                        index,
+                        url: comment.url.clone(),
+                    }),
+                    delete_id: None,
                 });
-                push_if_pending(
-                    &mut pending,
-                    line_location(path, *line, comment),
-                    comment,
-                    (file_is_visible && line_is_visible && app.comment_visible(comment)).then(
-                        || SummaryCommentTarget::Line {
-                            path: path.clone(),
-                            line: *line,
-                            side,
-                            comment_id: comment.id.clone(),
-                        },
-                    ),
-                );
             }
         }
     }
 
-    pending
+    // Every path with a local comment or (All scope) an anchored thread,
+    // sorted as the session's paths always have been.
+    let mut paths: Vec<PathBuf> = app.session.files.keys().cloned().collect();
+    if all {
+        for thread in &app.forge_review_threads {
+            if thread.line.is_some() {
+                let path = PathBuf::from(&thread.path);
+                if !app.session.files.contains_key(&path) {
+                    paths.push(path);
+                }
+            }
+        }
+    }
+    paths.sort_by(|a, b| a.as_os_str().cmp(b.as_os_str()));
+    paths.dedup();
+
+    for path in paths {
+        let diff_file = app
+            .diff_files
+            .iter()
+            .find(|file| file.display_path() == &path);
+        let review = app.session.files.get(&path);
+
+        if let Some(review) = review {
+            for comment in &review.file_comments {
+                push_local(
+                    &mut entries,
+                    all,
+                    path.to_string_lossy().into_owned(),
+                    comment,
+                    (diff_file.is_some() && app.comment_visible(comment)).then(|| {
+                        SummaryCommentTarget::File {
+                            path: path.clone(),
+                            comment_id: comment.id.clone(),
+                        }
+                    }),
+                );
+            }
+        }
+
+        // Local line comments and anchored threads, merged by line; a local
+        // comment goes before a thread on the same line.
+        let mut line_entries: Vec<(u32, SummaryEntry<'_>)> = Vec::new();
+        if let Some(review) = review {
+            let mut line_comments: Vec<_> = review.line_comments.iter().collect();
+            line_comments.sort_by_key(|(line, _)| *line);
+            for (line, comments) in line_comments {
+                for comment in comments {
+                    if !all && comment.is_locked() {
+                        continue;
+                    }
+                    let side = comment.side.unwrap_or_default();
+                    let line_is_visible =
+                        diff_file.is_some_and(|file| file_has_line(file, *line, side));
+                    let target = (line_is_visible && app.comment_visible(comment)).then(|| {
+                        SummaryCommentTarget::Line {
+                            path: path.clone(),
+                            line: *line,
+                            side,
+                            comment_id: comment.id.clone(),
+                        }
+                    });
+                    line_entries.push((
+                        *line,
+                        local_entry(line_location(&path, *line, comment), comment, target),
+                    ));
+                }
+            }
+        }
+        if all {
+            let path_str = path.to_string_lossy();
+            for thread in &app.forge_review_threads {
+                let Some(line) = thread.line else { continue };
+                if thread.path != *path_str {
+                    continue;
+                }
+                let mut entry = thread_entry(thread_location(thread, line), thread);
+                if diff_file.is_none() {
+                    entry.target = None;
+                }
+                line_entries.push((line, entry));
+            }
+        }
+        line_entries.sort_by_key(|(line, _)| *line);
+        entries.extend(line_entries.into_iter().map(|(_, entry)| entry));
+    }
+
+    entries
 }
 
-fn push_if_pending<'a>(
-    pending: &mut Vec<PendingComment<'a>>,
+fn push_local<'a>(
+    entries: &mut Vec<SummaryEntry<'a>>,
+    all: bool,
     location: String,
     comment: &'a Comment,
     target: Option<SummaryCommentTarget>,
 ) {
-    if !comment.is_locked() {
-        pending.push(PendingComment {
-            location,
-            comment,
-            target,
-        });
+    if all || !comment.is_locked() {
+        entries.push(local_entry(location, comment, target));
     }
+}
+
+fn local_entry(
+    location: String,
+    comment: &Comment,
+    target: Option<SummaryCommentTarget>,
+) -> SummaryEntry<'_> {
+    SummaryEntry {
+        location,
+        body: EntryBody::Local(comment),
+        target,
+        delete_id: (!comment.is_locked()).then(|| comment.id.clone()),
+    }
+}
+
+fn thread_entry(location: String, thread: &RemoteReviewThread) -> SummaryEntry<'_> {
+    SummaryEntry {
+        location,
+        body: EntryBody::Thread(thread),
+        target: Some(SummaryCommentTarget::RemoteThread {
+            thread_id: thread.id.clone(),
+        }),
+        delete_id: None,
+    }
+}
+
+fn file_has_line(file: &crate::model::DiffFile, line: u32, side: LineSide) -> bool {
+    file.hunks.iter().any(|hunk| {
+        hunk.lines.iter().any(|diff_line| match side {
+            LineSide::Old => diff_line.old_lineno == Some(line),
+            LineSide::New => diff_line.new_lineno == Some(line),
+        })
+    })
 }
 
 fn line_location(path: &Path, line: u32, comment: &Comment) -> String {
@@ -237,11 +378,27 @@ fn line_location(path: &Path, line: u32, comment: &Comment) -> String {
     format!("{}:{line}", path.display())
 }
 
-fn summary_lines(app: &App, pending: &[PendingComment<'_>], width: usize) -> SummaryContent {
-    if pending.is_empty() {
+fn thread_location(thread: &RemoteReviewThread, line: u32) -> String {
+    match thread.side {
+        RemoteCommentSide::Left => format!("{}:~{line}", thread.path),
+        RemoteCommentSide::Right => format!("{}:{line}", thread.path),
+    }
+}
+
+fn summary_lines(
+    app: &App,
+    scope: SummaryScope,
+    entries: &[SummaryEntry<'_>],
+    width: usize,
+) -> SummaryContent {
+    if entries.is_empty() {
+        let empty = match scope {
+            SummaryScope::Pending => "No pending comments.",
+            SummaryScope::All => "No comments.",
+        };
         return SummaryContent {
             lines: vec![SummaryRenderedLine::plain(Line::from(Span::styled(
-                "No pending comments.",
+                empty,
                 styles::dim_style(&app.theme),
             )))],
             comment_ranges: Vec::new(),
@@ -251,28 +408,40 @@ fn summary_lines(app: &App, pending: &[PendingComment<'_>], width: usize) -> Sum
     }
 
     let mut lines = Vec::new();
-    let mut comment_ranges = Vec::with_capacity(pending.len());
-    let mut targets = Vec::with_capacity(pending.len());
-    let mut comment_ids = Vec::with_capacity(pending.len());
-    for (idx, item) in pending.iter().enumerate() {
+    let mut comment_ranges = Vec::with_capacity(entries.len());
+    let mut targets = Vec::with_capacity(entries.len());
+    let mut comment_ids = Vec::with_capacity(entries.len());
+    for (idx, entry) in entries.iter().enumerate() {
         let start_line = lines.len();
+        // A resolved thread is muted, as in `:comments all`; an outdated one
+        // stays at full weight because it may still need resolving.
+        let muted = matches!(entry.body, EntryBody::Thread(thread) if thread.is_resolved);
+        let dim = styles::dim_style(&app.theme);
         let mut header = vec![Span::styled(
             format!("{}. ", idx + 1),
-            Style::default()
-                .fg(app.theme.fg_secondary)
-                .add_modifier(Modifier::BOLD),
+            if muted {
+                dim
+            } else {
+                Style::default()
+                    .fg(app.theme.fg_secondary)
+                    .add_modifier(Modifier::BOLD)
+            },
         )];
-        let label = app.comment_type_label(&item.comment.comment_type);
-        if !label.is_empty() {
-            header.push(Span::styled(
-                format!("[{label}] "),
-                styles::comment_type_style(
-                    &app.theme,
-                    app.comment_type_color(&item.comment.comment_type),
-                ),
-            ));
+        if let EntryBody::Local(comment) = entry.body {
+            let label = app.comment_type_label(&comment.comment_type);
+            if !label.is_empty() {
+                header.push(Span::styled(
+                    format!("[{label}] "),
+                    styles::comment_type_style(
+                        &app.theme,
+                        app.comment_type_color(&comment.comment_type),
+                    ),
+                ));
+            }
         }
-        let location_style = if item.target.is_some() {
+        let location_style = if muted {
+            dim
+        } else if entry.target.is_some() {
             Style::default()
                 .fg(app.theme.comment_note)
                 .add_modifier(Modifier::BOLD)
@@ -281,24 +450,39 @@ fn summary_lines(app: &App, pending: &[PendingComment<'_>], width: usize) -> Sum
                 .fg(app.theme.fg_primary)
                 .add_modifier(Modifier::BOLD)
         };
-        header.push(Span::styled(item.location.clone(), location_style));
-        if item.comment.author != app.username {
-            header.push(Span::styled(
-                format!(" · @{}", item.comment.author),
-                styles::dim_style(&app.theme),
-            ));
-        }
-        if let Some(commit_id) = item.comment.commit_id.as_deref() {
-            header.push(Span::styled(
-                format!(" · commit {}", short_sha(commit_id)),
-                styles::dim_style(&app.theme),
-            ));
+        header.push(Span::styled(entry.location.clone(), location_style));
+        for meta in entry_meta(app, &entry.body) {
+            header.push(Span::styled(format!(" · {meta}"), dim));
         }
         push_wrapped_header(&mut lines, header, width, idx);
-        push_comment_body(&mut lines, &item.comment.content, width, idx);
+        let body_style = if muted { dim } else { Style::default() };
+        match entry.body {
+            EntryBody::Local(comment) => {
+                push_comment_body(&mut lines, &comment.content, width, idx, 2, body_style);
+            }
+            EntryBody::Thread(thread) => {
+                for (reply_idx, comment) in thread.comments.iter().enumerate() {
+                    if reply_idx > 0 {
+                        let author = comment.author.as_deref().unwrap_or("unknown");
+                        lines.push(SummaryRenderedLine::for_comment(
+                            Line::from(vec![Span::styled(format!("  ↳ @{author}"), dim)]),
+                            idx,
+                        ));
+                    }
+                    let indent = if reply_idx > 0 { 4 } else { 2 };
+                    push_comment_body(&mut lines, &comment.body, width, idx, indent, body_style);
+                }
+            }
+            EntryBody::ReviewSummary(summary) => {
+                push_comment_body(&mut lines, &summary.body, width, idx, 2, body_style);
+            }
+            EntryBody::Conversation(comment) => {
+                push_comment_body(&mut lines, &comment.body, width, idx, 2, body_style);
+            }
+        }
         comment_ranges.push((start_line, lines.len()));
-        targets.push(item.target.clone());
-        comment_ids.push(item.comment.id.clone());
+        targets.push(entry.target.clone());
+        comment_ids.push(entry.delete_id.clone());
         lines.push(SummaryRenderedLine::plain(Line::default()));
     }
     SummaryContent {
@@ -309,17 +493,72 @@ fn summary_lines(app: &App, pending: &[PendingComment<'_>], width: usize) -> Sum
     }
 }
 
+/// The ` · `-separated details after an entry's location: who wrote it and
+/// what state it is in.
+fn entry_meta(app: &App, body: &EntryBody<'_>) -> Vec<String> {
+    let mut meta = Vec::new();
+    match body {
+        EntryBody::Local(comment) => {
+            if comment.author != app.username {
+                meta.push(format!("@{}", comment.author));
+            }
+            if let Some(commit_id) = comment.commit_id.as_deref() {
+                meta.push(format!("commit {}", short_sha(commit_id)));
+            }
+            if comment.is_locked() {
+                meta.push("submitted".to_string());
+            }
+        }
+        EntryBody::Thread(thread) => {
+            if let Some(author) = thread.root().and_then(|root| root.author.as_deref()) {
+                meta.push(format!("@{author}"));
+            }
+            if thread.is_resolved {
+                meta.push("resolved".to_string());
+            }
+            if thread.is_outdated {
+                meta.push("outdated".to_string());
+            }
+            if thread.comments.iter().any(|comment| comment.is_draft) {
+                meta.push("draft".to_string());
+            }
+            match thread.comments.len().saturating_sub(1) {
+                0 => {}
+                1 => meta.push("1 reply".to_string()),
+                n => meta.push(format!("{n} replies")),
+            }
+        }
+        EntryBody::ReviewSummary(summary) => {
+            if let Some(author) = summary.author.as_deref() {
+                meta.push(format!("@{author}"));
+            }
+            if let Some(state) = summary.state.badge_label() {
+                meta.push(state.to_string());
+            }
+        }
+        EntryBody::Conversation(comment) => {
+            if let Some(author) = comment.author.as_deref() {
+                meta.push(format!("@{author}"));
+            }
+        }
+    }
+    meta
+}
+
 fn push_comment_body(
     lines: &mut Vec<SummaryRenderedLine>,
     content: &str,
     width: usize,
     comment_idx: usize,
+    indent: usize,
+    style: Style,
 ) {
-    let body_width = width.saturating_sub(2).max(1);
+    let body_width = width.saturating_sub(indent).max(1);
+    let pad = " ".repeat(indent);
     for source_line in content.split('\n') {
-        let body = [Span::raw(source_line.to_string())];
+        let body = [Span::styled(source_line.to_string(), style)];
         for mut row in wrap_spans(&body, body_width) {
-            let mut spans = vec![Span::raw("  ")];
+            let mut spans = vec![Span::raw(pad.clone())];
             spans.append(&mut row);
             lines.push(SummaryRenderedLine::for_comment(
                 Line::from(spans),
@@ -604,7 +843,10 @@ mod tests {
                 app.session.files.insert(path.clone(), review);
                 let saved = app.save_current_session_merging_external().unwrap();
                 draw_summary(&mut app, 80, 12);
-                assert_eq!(app.summary_state.comment_ids, ids);
+                assert_eq!(
+                    app.summary_state.comment_ids,
+                    ids.iter().cloned().map(Some).collect::<Vec<_>>()
+                );
                 assert!(app.summary_state.targets.iter().all(Option::is_none));
                 app.summary_select_down(1);
                 assert!(app.delete_selected_summary_comment());
@@ -619,7 +861,7 @@ mod tests {
                 assert_eq!(app.summary_state.selected_comment, 1);
                 assert_eq!(
                     app.summary_state.comment_ids,
-                    vec![ids[0].clone(), ids[2].clone()]
+                    vec![Some(ids[0].clone()), Some(ids[2].clone())]
                 );
                 assert_selected_comment_visible(&app);
                 // Deletion affects memory immediately, not the saved session until :w.
@@ -704,7 +946,7 @@ mod tests {
         draw_summary(&mut app, 80, 12);
         assert_eq!(
             app.summary_state.comment_ids,
-            vec![review_id.clone(), file_id.clone()]
+            vec![Some(review_id.clone()), Some(file_id.clone())]
         );
         assert!(app.delete_selected_summary_comment());
         let exported = crate::output::markdown::generate_export_content(
