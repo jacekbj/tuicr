@@ -111,30 +111,129 @@ mod path_codec {
     }
 }
 
+/// One file's review state within a session.
+///
+/// A file-level reviewed mark (`r`) covers the diff that was on screen when it
+/// was made: `reviewed_diffs` holds the review key of every diff view the file
+/// was marked reviewed in (see `App::file_review_key`). A view shows the file
+/// reviewed only when its own key is in the set, so a mark made while one
+/// commit is selected does not carry over to another commit, to the whole
+/// range, or to a new push that changes the file.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(from = "FileReviewRecord", into = "FileReviewRecord")]
 pub struct FileReview {
-    #[serde(with = "path_codec")]
     pub path: PathBuf,
-    pub reviewed: bool,
     pub status: FileStatus,
     pub file_comments: Vec<Comment>,
     pub line_comments: HashMap<u32, Vec<Comment>>,
-    #[serde(default)]
     pub reviewed_hunks: BTreeSet<String>,
-    #[serde(default)]
+    /// Review keys of the diff views this file was marked reviewed in.
+    pub reviewed_diffs: BTreeSet<u64>,
+    /// Content hash of the file's diff over the session's full scope, as last
+    /// registered by a full (not narrowed) load.
     pub content_hash: Option<u64>,
+}
+
+/// On-disk shape of [`FileReview`].
+///
+/// `reviewed` predates `reviewed_diffs`. It is still written, meaning
+/// "reviewed over the session's full scope", for readers that only know the
+/// flag (older binaries). A file without `reviewed_diffs` was saved by such a
+/// reader, so its `reviewed` flag seeds the set with `content_hash`.
+#[derive(Serialize, Deserialize)]
+struct FileReviewRecord {
+    #[serde(with = "path_codec")]
+    path: PathBuf,
+    #[serde(default)]
+    reviewed: bool,
+    status: FileStatus,
+    file_comments: Vec<Comment>,
+    line_comments: HashMap<u32, Vec<Comment>>,
+    #[serde(default)]
+    reviewed_hunks: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reviewed_diffs: Option<BTreeSet<u64>>,
+    #[serde(default)]
+    content_hash: Option<u64>,
+}
+
+impl From<FileReviewRecord> for FileReview {
+    fn from(record: FileReviewRecord) -> Self {
+        let reviewed_diffs = record.reviewed_diffs.unwrap_or_else(|| {
+            match (record.reviewed, record.content_hash) {
+                (true, Some(hash)) => BTreeSet::from([hash]),
+                // A legacy mark without a hash cannot name the diff it covered.
+                _ => BTreeSet::new(),
+            }
+        });
+        Self {
+            path: record.path,
+            status: record.status,
+            file_comments: record.file_comments,
+            line_comments: record.line_comments,
+            reviewed_hunks: record.reviewed_hunks,
+            reviewed_diffs,
+            content_hash: record.content_hash,
+        }
+    }
+}
+
+impl From<FileReview> for FileReviewRecord {
+    fn from(review: FileReview) -> Self {
+        Self {
+            reviewed: review.is_scope_reviewed(),
+            path: review.path,
+            status: review.status,
+            file_comments: review.file_comments,
+            line_comments: review.line_comments,
+            reviewed_hunks: review.reviewed_hunks,
+            reviewed_diffs: Some(review.reviewed_diffs),
+            content_hash: review.content_hash,
+        }
+    }
 }
 
 impl FileReview {
     pub fn new(path: PathBuf, status: FileStatus, content_hash: u64) -> Self {
         Self {
             path,
-            reviewed: false,
             status,
             file_comments: Vec::new(),
             line_comments: HashMap::new(),
             reviewed_hunks: BTreeSet::new(),
+            reviewed_diffs: BTreeSet::new(),
             content_hash: Some(content_hash),
+        }
+    }
+
+    /// Whether the diff view with this review key was marked reviewed.
+    pub fn is_reviewed_for(&self, review_key: u64) -> bool {
+        self.reviewed_diffs.contains(&review_key)
+    }
+
+    /// Toggle the mark for the diff view with this review key; returns the
+    /// new state.
+    pub fn toggle_reviewed_for(&mut self, review_key: u64) -> bool {
+        if self.reviewed_diffs.remove(&review_key) {
+            false
+        } else {
+            self.reviewed_diffs.insert(review_key);
+            true
+        }
+    }
+
+    /// Whether the file is reviewed over the session's full scope, the diff
+    /// `content_hash` names. For readers with no diff view at hand: the
+    /// sessions list, the exit summary and the persisted `reviewed` flag.
+    pub fn is_scope_reviewed(&self) -> bool {
+        self.content_hash
+            .is_some_and(|hash| self.reviewed_diffs.contains(&hash))
+    }
+
+    /// Mark the file reviewed over the session's full scope.
+    pub fn mark_scope_reviewed(&mut self) {
+        if let Some(hash) = self.content_hash {
+            self.reviewed_diffs.insert(hash);
         }
     }
 
@@ -236,8 +335,12 @@ pub struct ReviewSession {
 }
 
 impl ReviewSession {
+    /// Whether moving the full scope's diff to `content_hash` loses a mark: the
+    /// old scope diff was reviewed and the new one never was.
     fn file_review_is_invalidated(review: &FileReview, content_hash: u64) -> bool {
-        review.reviewed && review.content_hash != Some(content_hash)
+        review.is_scope_reviewed()
+            && review.content_hash != Some(content_hash)
+            && !review.is_reviewed_for(content_hash)
     }
 
     pub fn new(
@@ -268,8 +371,13 @@ impl ReviewSession {
         }
     }
 
+    /// Files reviewed over the session's full scope (see
+    /// [`FileReview::is_scope_reviewed`]).
     pub fn reviewed_count(&self) -> usize {
-        self.files.values().filter(|f| f.reviewed).count()
+        self.files
+            .values()
+            .filter(|f| f.is_scope_reviewed())
+            .count()
     }
 
     /// Reviewed marks, or (PR mode) seen marks on remote comments: state
@@ -280,18 +388,19 @@ impl ReviewSession {
             || self
                 .files
                 .values()
-                .any(|file| file.reviewed || !file.reviewed_hunks.is_empty())
+                .any(|file| !file.reviewed_diffs.is_empty() || !file.reviewed_hunks.is_empty())
     }
 
-    /// Registers a file in the session. Returns true if the file was previously
-    /// reviewed but its content changed, causing reviewed status to be reset.
+    /// Registers a file in the session, recording `content_hash` as its full
+    /// scope's diff. Returns true if the file was reviewed over the old scope
+    /// diff and the new one was never marked, so the file reads unreviewed.
+    ///
+    /// Earlier marks stay in `reviewed_diffs`: they name diffs, so they only
+    /// match a view showing that same diff again.
     pub fn add_file(&mut self, path: PathBuf, status: FileStatus, content_hash: u64) -> bool {
         if let Some(review) = self.files.get_mut(&path) {
             let invalidated = Self::file_review_is_invalidated(review, content_hash);
             review.content_hash = Some(content_hash);
-            if invalidated {
-                review.reviewed = false;
-            }
             return invalidated;
         }
         self.files
@@ -331,7 +440,8 @@ impl ReviewSession {
     /// Register a transient filtered diff without dropping hunk keys that
     /// belong to the broader persisted review scope.
     /// A subset hash must not overwrite the persisted one, so an existing
-    /// file keeps its `reviewed` flag, `content_hash` and hunk marks.
+    /// file keeps its `content_hash`, reviewed diffs and hunk marks. Whether
+    /// the subset view itself is reviewed is a lookup of its own review key.
     pub fn add_diff_file_preserving_hunks(&mut self, file: &DiffFile) -> bool {
         let path = file.display_path().clone();
         if !self.files.contains_key(&path) {
@@ -443,10 +553,10 @@ impl ReviewSession {
             file.file_comments.clear();
             file.line_comments.clear();
             if scope == ClearScope::CommentsAndReviewed {
-                if file.reviewed || !file.reviewed_hunks.is_empty() {
+                if !file.reviewed_diffs.is_empty() || !file.reviewed_hunks.is_empty() {
                     unreviewed += 1;
                 }
-                file.reviewed = false;
+                file.reviewed_diffs.clear();
                 file.reviewed_hunks.clear();
             }
         }
@@ -458,8 +568,21 @@ impl ReviewSession {
         (cleared, unreviewed)
     }
 
-    pub fn is_file_reviewed(&self, path: &PathBuf) -> bool {
-        self.files.get(path).map(|r| r.reviewed).unwrap_or(false)
+    /// Whether the file's diff view with this review key is marked reviewed.
+    /// On-screen code asks `App::is_file_reviewed`, which supplies the key of
+    /// the diff being shown.
+    pub fn is_file_reviewed_for(&self, path: &PathBuf, review_key: u64) -> bool {
+        self.files
+            .get(path)
+            .is_some_and(|review| review.is_reviewed_for(review_key))
+    }
+
+    /// Whether the file is reviewed over the session's full scope (see
+    /// [`FileReview::is_scope_reviewed`]).
+    pub fn is_file_scope_reviewed(&self, path: &PathBuf) -> bool {
+        self.files
+            .get(path)
+            .is_some_and(FileReview::is_scope_reviewed)
     }
 
     pub fn is_hunk_reviewed(&self, path: &PathBuf, key: &str) -> bool {
@@ -690,14 +813,14 @@ mod tests {
         session.add_file(path_a.clone(), FileStatus::Modified, SOME_HASH);
         session.add_file(path_b.clone(), FileStatus::Added, SOME_HASH);
 
-        session.get_file_mut(&path_a).unwrap().reviewed = true;
-        session.get_file_mut(&path_b).unwrap().reviewed = true;
+        session.get_file_mut(&path_a).unwrap().mark_scope_reviewed();
+        session.get_file_mut(&path_b).unwrap().mark_scope_reviewed();
 
         let (cleared, unreviewed) = session.clear_comments(ClearScope::CommentsAndReviewed);
         assert_eq!(cleared, 0);
         assert_eq!(unreviewed, 2);
-        assert!(!session.is_file_reviewed(&path_a));
-        assert!(!session.is_file_reviewed(&path_b));
+        assert!(!session.is_file_scope_reviewed(&path_a));
+        assert!(!session.is_file_scope_reviewed(&path_b));
     }
 
     #[test]
@@ -708,7 +831,10 @@ mod tests {
         session.add_file(reviewed.clone(), FileStatus::Modified, SOME_HASH);
         session.add_file(pending.clone(), FileStatus::Modified, SOME_HASH);
 
-        session.get_file_mut(&reviewed).unwrap().reviewed = true;
+        session
+            .get_file_mut(&reviewed)
+            .unwrap()
+            .mark_scope_reviewed();
 
         let (_, unreviewed) = session.clear_comments(ClearScope::CommentsAndReviewed);
         assert_eq!(unreviewed, 1);
@@ -720,7 +846,7 @@ mod tests {
         let path = PathBuf::from("src/lib.rs");
         session.add_file(path.clone(), FileStatus::Modified, SOME_HASH);
         let file = session.get_file_mut(&path).unwrap();
-        file.reviewed = true;
+        file.mark_scope_reviewed();
         file.add_file_comment(Comment::new(
             "comment".to_string(),
             CommentType::from_id("note"),
@@ -736,7 +862,7 @@ mod tests {
         let (cleared, unreviewed) = session.clear_comments(ClearScope::CommentsAndReviewed);
         assert_eq!(cleared, 2);
         assert_eq!(unreviewed, 1);
-        assert!(!session.is_file_reviewed(&path));
+        assert!(!session.is_file_scope_reviewed(&path));
     }
 
     #[test]
@@ -765,7 +891,7 @@ mod tests {
         let path = PathBuf::from("src/lib.rs");
         session.add_file(path.clone(), FileStatus::Modified, SOME_HASH);
         let file = session.get_file_mut(&path).unwrap();
-        file.reviewed = true;
+        file.mark_scope_reviewed();
         file.add_file_comment(Comment::new(
             "comment".to_string(),
             CommentType::from_id("note"),
@@ -781,7 +907,7 @@ mod tests {
         let (cleared, unreviewed) = session.clear_comments(ClearScope::CommentsOnly);
         assert_eq!(cleared, 2);
         assert_eq!(unreviewed, 0);
-        assert!(session.is_file_reviewed(&path));
+        assert!(session.is_file_scope_reviewed(&path));
     }
 
     #[test]
@@ -792,7 +918,7 @@ mod tests {
 
         let file = session.files.get(&path).unwrap();
         assert_eq!(file.content_hash, Some(42));
-        assert!(!file.reviewed);
+        assert!(!file.is_scope_reviewed());
     }
 
     #[test]
@@ -800,11 +926,11 @@ mod tests {
         let mut session = test_session();
         let path = PathBuf::from("stable.rs");
         session.add_file(path.clone(), FileStatus::Modified, 100);
-        session.get_file_mut(&path).unwrap().reviewed = true;
+        session.get_file_mut(&path).unwrap().mark_scope_reviewed();
 
         let invalidated = session.add_file(path.clone(), FileStatus::Modified, 100);
         assert!(!invalidated);
-        assert!(session.is_file_reviewed(&path));
+        assert!(session.is_file_scope_reviewed(&path));
     }
 
     #[test]
@@ -812,11 +938,11 @@ mod tests {
         let mut session = test_session();
         let path = PathBuf::from("changed.rs");
         session.add_file(path.clone(), FileStatus::Modified, 100);
-        session.get_file_mut(&path).unwrap().reviewed = true;
+        session.get_file_mut(&path).unwrap().mark_scope_reviewed();
 
         let invalidated = session.add_file(path.clone(), FileStatus::Modified, 200);
         assert!(invalidated);
-        assert!(!session.is_file_reviewed(&path));
+        assert!(!session.is_file_scope_reviewed(&path));
     }
 
     #[test]
@@ -827,7 +953,7 @@ mod tests {
 
         let invalidated = session.add_file(path.clone(), FileStatus::Modified, 200);
         assert!(!invalidated);
-        assert!(!session.is_file_reviewed(&path));
+        assert!(!session.is_file_scope_reviewed(&path));
     }
 
     #[test]
@@ -1240,29 +1366,112 @@ mod tests {
         assert!(session.is_hunk_reviewed(&path, &second_key));
     }
 
+    fn legacy_file_review_json(reviewed: bool, content_hash: Option<u64>) -> String {
+        let hash = content_hash.map_or("null".to_string(), |hash| hash.to_string());
+        format!(
+            r#"{{"path":"legacy.rs","reviewed":{reviewed},"status":"modified","file_comments":[],"line_comments":{{}},"content_hash":{hash}}}"#
+        )
+    }
+
     #[test]
-    fn should_reset_reviewed_when_legacy_session_has_no_hash() {
+    fn should_load_legacy_reviewed_flag_as_reviewed_for_its_stored_hash() {
+        let review: FileReview =
+            serde_json::from_str(&legacy_file_review_json(true, Some(42))).unwrap();
+
+        assert_eq!(review.reviewed_diffs, BTreeSet::from([42]));
+        assert!(review.is_scope_reviewed());
+        assert!(review.is_reviewed_for(42));
+        assert!(!review.is_reviewed_for(43));
+    }
+
+    #[test]
+    fn should_load_legacy_reviewed_flag_without_hash_as_unreviewed() {
+        let review: FileReview =
+            serde_json::from_str(&legacy_file_review_json(true, None)).unwrap();
+
+        assert!(review.reviewed_diffs.is_empty());
+        assert!(!review.is_scope_reviewed());
+    }
+
+    #[test]
+    fn should_load_legacy_unreviewed_file_with_no_reviewed_diffs() {
+        let review: FileReview =
+            serde_json::from_str(&legacy_file_review_json(false, Some(42))).unwrap();
+
+        assert!(review.reviewed_diffs.is_empty());
+    }
+
+    #[test]
+    fn should_round_trip_reviewed_diffs_and_write_scope_flag() {
+        let mut review = FileReview::new(PathBuf::from("a.rs"), FileStatus::Modified, 7);
+        review.toggle_reviewed_for(99);
+
+        let json = serde_json::to_value(&review).unwrap();
+        // Reviewed in a narrowed view only: the full scope (hash 7) is not.
+        assert_eq!(json["reviewed"], serde_json::json!(false));
+        assert_eq!(json["reviewed_diffs"], serde_json::json!([99]));
+
+        let loaded: FileReview = serde_json::from_value(json).unwrap();
+        assert_eq!(loaded.reviewed_diffs, BTreeSet::from([99]));
+        assert!(!loaded.is_scope_reviewed());
+
+        review.mark_scope_reviewed();
+        let json = serde_json::to_value(&review).unwrap();
+        assert_eq!(json["reviewed"], serde_json::json!(true));
+    }
+
+    #[test]
+    fn should_prefer_reviewed_diffs_over_the_legacy_flag_when_both_are_present() {
+        let json = r#"{"path":"a.rs","reviewed":true,"status":"modified","file_comments":[],"line_comments":{},"reviewed_diffs":[],"content_hash":7}"#;
+        let review: FileReview = serde_json::from_str(json).unwrap();
+
+        assert!(review.reviewed_diffs.is_empty());
+    }
+
+    #[test]
+    fn should_keep_reviewed_for_each_marked_view_independently() {
         let mut session = test_session();
-        let path = PathBuf::from("legacy.rs");
+        let path = PathBuf::from("a.rs");
+        session.add_file(path.clone(), FileStatus::Modified, 100);
+        let review = session.get_file_mut(&path).unwrap();
 
-        // Simulate a legacy session entry without content_hash.
-        session.files.insert(
-            path.clone(),
-            FileReview {
-                path: path.clone(),
-                reviewed: true,
-                status: FileStatus::Modified,
-                file_comments: Vec::new(),
-                line_comments: HashMap::new(),
-                reviewed_hunks: BTreeSet::new(),
-                content_hash: None,
-            },
-        );
+        // Commit 1's diff (hash 1) marked; commit 2's (hash 2) and the full
+        // scope's (hash 100) were not.
+        assert!(review.toggle_reviewed_for(1));
 
-        let invalidated = session.add_file(path.clone(), FileStatus::Modified, 999);
-        assert!(invalidated);
-        assert!(!session.is_file_reviewed(&path));
-        assert_eq!(session.files.get(&path).unwrap().content_hash, Some(999));
+        assert!(session.is_file_reviewed_for(&path, 1));
+        assert!(!session.is_file_reviewed_for(&path, 2));
+        assert!(!session.is_file_scope_reviewed(&path));
+        assert_eq!(session.reviewed_count(), 0);
+        assert!(session.has_reviewed_state());
+    }
+
+    #[test]
+    fn should_mark_reviewed_again_when_the_scope_diff_returns_to_a_marked_one() {
+        let mut session = test_session();
+        let path = PathBuf::from("a.rs");
+        session.add_file(path.clone(), FileStatus::Modified, 100);
+        session.get_file_mut(&path).unwrap().mark_scope_reviewed();
+
+        assert!(session.add_file(path.clone(), FileStatus::Modified, 200));
+        assert!(!session.is_file_scope_reviewed(&path));
+
+        // The edit is undone: the diff is the one that was reviewed.
+        assert!(!session.add_file(path.clone(), FileStatus::Modified, 100));
+        assert!(session.is_file_scope_reviewed(&path));
+    }
+
+    #[test]
+    fn should_not_report_invalidated_when_the_new_scope_diff_was_marked_in_a_view() {
+        let mut session = test_session();
+        let path = PathBuf::from("a.rs");
+        session.add_file(path.clone(), FileStatus::Modified, 100);
+        let review = session.get_file_mut(&path).unwrap();
+        review.mark_scope_reviewed();
+        review.toggle_reviewed_for(200);
+
+        assert!(!session.add_file(path.clone(), FileStatus::Modified, 200));
+        assert!(session.is_file_scope_reviewed(&path));
     }
 
     #[cfg(unix)]

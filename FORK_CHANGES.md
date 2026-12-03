@@ -7,6 +7,35 @@ don't conflict with it.
 
 Each entry says what changed, how to use it, and where it landed.
 
+## 2026-12-03: File reviewed marks cover only the diff on screen
+
+Not merged yet (branch `fix/per-view-file-reviewed`).
+
+- Upstream keeps one reviewed flag per file for the whole review, so in a
+  commit-by-commit pass a file marked in one commit stayed reviewed (and
+  collapsed) in every later commit that changed it.
+- `r` now marks the file's diff as shown. Each file keeps the set of diffs it
+  was marked in (`reviewed_diffs` in the session JSON, a hash per diff), and is
+  reviewed in the current view only when that view's diff is in the set.
+- In practice: mark a file in commit 1, select commit 2, and the file is
+  unreviewed and expanded if commit 2 changes it. Commit 1 still shows the
+  mark. The whole range is a view of its own, so per-commit marks do not roll
+  up into it.
+- Files without hunks (binary, too large, rename-only) hash the same in every
+  commit, so with a narrowed selection their key also includes the selected
+  commits.
+- A new push or a working-tree edit gives a new diff, so a changed file
+  becomes unreviewed as before; going back to a diff you marked marks it again.
+- Sessions saved before this change load as reviewed for the diff they were
+  saved with. The old `reviewed` field is still written, set for the
+  session's full scope, for `tuicr review`, the sessions list and older
+  binaries.
+- Hunk marks (`R`) are unchanged.
+- Docs: `docs/KEYBINDINGS.md` (inline commit selector), `docs/INTERNALS.md`.
+  Tests: e2e `review/file_mark_scoped_to_commit_view` (new) and
+  `review/marks_survive_narrow_and_widen` (updated to the new behaviour);
+  unit tests in `src/model/review.rs` and `src/app/tests/`.
+
 ## 2026-12-03: New and seen remote PR comments
 
 Landed in [#4](https://github.com/jacekbj/tuicr/pull/4).

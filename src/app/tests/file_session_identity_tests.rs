@@ -111,7 +111,7 @@ fn should_leave_legacy_single_file_session_separate_and_accessible() {
         .files
         .get_mut(diff_files[0].display_path())
         .unwrap()
-        .reviewed = true;
+        .mark_scope_reviewed();
     let legacy_ref = store.save_review(&legacy).unwrap();
 
     let mut app = App::new(
@@ -126,7 +126,7 @@ fn should_leave_legacy_single_file_session_separate_and_accessible() {
             .files
             .get(diff_files[0].display_path())
             .unwrap()
-            .reviewed
+            .is_scope_reviewed()
     );
     let current_path = app
         .ensure_ephemeral_session_file()
@@ -154,6 +154,6 @@ fn should_leave_legacy_single_file_session_separate_and_accessible() {
             .files
             .get(diff_files[0].display_path())
             .unwrap()
-            .reviewed
+            .is_scope_reviewed()
     );
 }

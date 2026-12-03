@@ -462,6 +462,28 @@ impl App {
         changed
     }
 
+    /// Three-way merge of a set of review marks: applies to `current` the keys
+    /// `latest` removed from and added to `base`. Returns how many keys
+    /// changed in `current`.
+    fn merge_mark_set<T: Ord + Clone>(
+        current: &mut std::collections::BTreeSet<T>,
+        base: &std::collections::BTreeSet<T>,
+        latest: &std::collections::BTreeSet<T>,
+    ) -> usize {
+        let mut changed = 0;
+        for key in base.difference(latest) {
+            if current.remove(key) {
+                changed += 1;
+            }
+        }
+        for key in latest.difference(base) {
+            if current.insert(key.clone()) {
+                changed += 1;
+            }
+        }
+        changed
+    }
+
     pub(in crate::app) fn merge_external_session_changes(
         current: &mut ReviewSession,
         base: &ReviewSession,
@@ -476,41 +498,24 @@ impl App {
                 continue;
             }
 
-            let base_reviewed = base.files.get(path).map(|review| review.reviewed);
-            if let Some(current_review) = current.files.get_mut(path)
-                && Some(current_review.reviewed) == base_reviewed
-                && current_review.reviewed != latest_review.reviewed
-            {
-                current_review.reviewed = latest_review.reviewed;
-                changed += 1;
-            }
-            // The base does not know this file: an additive merge adopts the
-            // other session's mark instead of comparing against a missing one.
-            if base_reviewed.is_none()
-                && let Some(current_review) = current.files.get_mut(path)
-                && !current_review.reviewed
-                && latest_review.reviewed
-            {
-                current_review.reviewed = true;
-                changed += 1;
-            }
-
+            // Reviewed diffs and hunk marks merge per key, three-way: what the
+            // other session added or removed since the base is applied here,
+            // and local changes to other keys stay. A base that does not know
+            // the file makes the merge additive.
             if let Some(current_review) = current.files.get_mut(path) {
-                let empty = std::collections::BTreeSet::new();
-                let base_hunks = base
-                    .files
-                    .get(path)
-                    .map_or(&empty, |review| &review.reviewed_hunks);
-                for key in base_hunks.difference(&latest_review.reviewed_hunks) {
-                    if current_review.reviewed_hunks.remove(key) {
-                        changed += 1;
-                    }
-                }
-                for key in latest_review.reviewed_hunks.difference(base_hunks) {
-                    if current_review.reviewed_hunks.insert(key.clone()) {
-                        changed += 1;
-                    }
-                }
+                let base_review = base.files.get(path);
+                let empty_diffs = std::collections::BTreeSet::new();
+                changed += Self::merge_mark_set(
+                    &mut current_review.reviewed_diffs,
+                    base_review.map_or(&empty_diffs, |review| &review.reviewed_diffs),
+                    &latest_review.reviewed_diffs,
+                );
+                let empty_hunks = std::collections::BTreeSet::new();
+                changed += Self::merge_mark_set(
+                    &mut current_review.reviewed_hunks,
+                    base_review.map_or(&empty_hunks, |review| &review.reviewed_hunks),
+                    &latest_review.reviewed_hunks,
+                );
             }
         }
 
@@ -960,10 +965,19 @@ impl App {
             (review.file_comments, review.line_comments)
         };
 
+        // Reviewed diffs name diff content, so every one carries over: an
+        // unchanged file stays reviewed, a changed one reads unreviewed, and a
+        // commit the new head still contains keeps its per-commit mark.
+        let reviewed_diffs = review
+            .reviewed_diffs
+            .union(&previous_review.reviewed_diffs)
+            .copied()
+            .collect();
+
         (
             path,
             FileReview {
-                reviewed: unchanged_file && previous_review.reviewed,
+                reviewed_diffs,
                 reviewed_hunks,
                 file_comments,
                 line_comments,

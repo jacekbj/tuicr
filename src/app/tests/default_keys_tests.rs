@@ -849,7 +849,7 @@ fn should_drop_the_count_on_a_key_that_is_not_a_motion() {
     press(&mut app, "2r");
 
     // Two toggles would leave the file unreviewed.
-    assert!(app.session.is_file_reviewed(&file));
+    assert!(app.session.is_file_scope_reviewed(&file));
     assert_eq!(app.pending_count, None);
 }
 

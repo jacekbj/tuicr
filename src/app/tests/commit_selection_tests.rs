@@ -439,11 +439,12 @@ fn should_mark_a_commit_only_file_reviewed_after_narrowing_the_commit_pane() {
         .expect("reload should succeed");
 
     // when: the user presses `r` on it
-    app.toggle_reviewed_for_file_idx(loaded_file_idx(&app, &path), true);
+    let file_idx = loaded_file_idx(&app, &path);
+    app.toggle_reviewed_for_file_idx(file_idx, true);
 
     // then
     assert!(
-        app.session.is_file_reviewed(&path),
+        app.is_file_idx_reviewed(file_idx),
         "pressing r on a commit-only file must mark it reviewed"
     );
 }
@@ -496,7 +497,7 @@ fn should_mark_a_commit_only_file_reviewed_when_every_commit_is_selected() {
 
     // then
     assert!(
-        app.session.is_file_reviewed(&path),
+        app.session.is_file_scope_reviewed(&path),
         "pressing r must work when the whole commit range is selected"
     );
 }
@@ -1034,14 +1035,19 @@ fn space_in_inline_selector_still_toggles_commit_selection() {
 }
 
 /// A commit subset hashes differently from the cumulative diff. Narrowing the
-/// commit pane must not read that as the file changing and drop its mark.
+/// commit pane must not read that as the file changing and drop the
+/// cumulative mark, but the narrowed view is a diff of its own and reads
+/// unreviewed until it is marked.
 #[test]
 fn should_keep_a_file_reviewed_mark_when_narrowing_to_a_commit_with_a_different_hash() {
     let mut app = build_app(vec![normal_commit("c2"), normal_commit("c1")]);
     app.review_commits = app.commit_list.clone();
     let path = PathBuf::from("src/shared.rs");
     app.session.add_file(path.clone(), FileStatus::Modified, 7);
-    app.session.get_file_mut(&path).unwrap().reviewed = true;
+    app.session
+        .get_file_mut(&path)
+        .unwrap()
+        .mark_scope_reviewed();
     let mut subset = commit_only_file(&path, Vec::new());
     subset.content_hash = 99;
     app.commit_diff_cache.insert((0, 0), vec![subset]);
@@ -1051,8 +1057,15 @@ fn should_keep_a_file_reviewed_mark_when_narrowing_to_a_commit_with_a_different_
         .expect("reload should succeed");
 
     let review = app.session.files.get(&path).unwrap();
-    assert!(review.reviewed, "narrowing must keep the reviewed mark");
+    assert!(
+        review.is_scope_reviewed(),
+        "narrowing must keep the reviewed mark"
+    );
     assert_eq!(review.content_hash, Some(7));
+    assert!(
+        !app.is_file_idx_reviewed(loaded_file_idx(&app, &path)),
+        "the commit's own diff was never marked"
+    );
 }
 
 /// Widening back to the cached cumulative PR diff must not prune hunk marks
@@ -1080,11 +1093,12 @@ fn should_keep_commit_only_hunk_marks_when_widening_to_the_cached_pr_diff() {
     );
 }
 
-/// `r` pressed while narrowed to one commit marks the file in the cumulative
-/// review. Widening back must keep that mark: the subset hash must not
-/// overwrite the cumulative `content_hash` (which would invalidate it).
+/// `r` pressed while narrowed to one commit marks that commit's diff of the
+/// file, not the cumulative one. Widening back shows the file unreviewed, and
+/// narrowing again shows the mark. The subset hash must not overwrite the
+/// cumulative `content_hash` either.
 #[test]
-fn should_keep_a_mark_made_while_narrowed_after_widening_back() {
+fn should_keep_a_mark_made_while_narrowed_to_that_commit_view() {
     let mut app = build_app(vec![normal_commit("c2"), normal_commit("c1")]);
     app.review_commits = app.commit_list.clone();
     app.diff_source = DiffSource::CommitRange(vec!["c1".into(), "c2".into()]);
@@ -1098,16 +1112,25 @@ fn should_keep_a_mark_made_while_narrowed_after_widening_back() {
     app.commit_selection_range = Some((0, 0));
     app.reload_inline_selection().unwrap();
 
-    app.toggle_reviewed_for_file_idx(loaded_file_idx(&app, &path), true);
-    assert!(app.session.is_file_reviewed(&path));
+    let file_idx = loaded_file_idx(&app, &path);
+    app.toggle_reviewed_for_file_idx(file_idx, true);
+    assert!(app.is_file_idx_reviewed(file_idx));
+    assert!(!app.session.is_file_scope_reviewed(&path));
+
     app.commit_selection_range = Some((0, 1));
     app.reload_inline_selection().unwrap();
-
     assert!(
-        app.session.is_file_reviewed(&path),
-        "mark made while narrowed must survive widening"
+        !app.is_file_idx_reviewed(loaded_file_idx(&app, &path)),
+        "a mark made on one commit must not cover the whole range"
     );
     assert_eq!(app.session.files[&path].content_hash, Some(7));
+
+    app.commit_selection_range = Some((0, 0));
+    app.reload_inline_selection().unwrap();
+    assert!(
+        app.is_file_idx_reviewed(loaded_file_idx(&app, &path)),
+        "the commit's own view must keep its mark"
+    );
 }
 
 #[test]
@@ -1301,4 +1324,81 @@ fn reload_inline_selection_does_not_serve_stale_cache_for_worktree_rows() {
         1,
         "Staged row must reflect newly staged changes instead of stale cache"
     );
+}
+
+/// Commit-by-commit review: a file marked while one commit is selected must
+/// read unreviewed in another commit that changes it again, and keep its mark
+/// when its own commit is selected again.
+#[test]
+fn should_not_carry_a_file_mark_to_another_commit_that_changes_the_file() {
+    let mut app = build_app(vec![normal_commit("c2"), normal_commit("c1")]);
+    app.review_commits = app.commit_list.clone();
+    let path = PathBuf::from("src/shared.rs");
+    let mut in_c2 = commit_only_file(&path, vec![one_line_hunk()]);
+    in_c2.content_hash = 2;
+    let mut in_c1 = commit_only_file(&path, vec![one_line_hunk()]);
+    in_c1.content_hash = 1;
+    app.commit_diff_cache.insert((0, 0), vec![in_c2]);
+    app.commit_diff_cache.insert((1, 1), vec![in_c1]);
+
+    app.commit_selection_range = Some((1, 1));
+    app.reload_inline_selection().unwrap();
+    app.toggle_reviewed_for_file_idx(loaded_file_idx(&app, &path), true);
+
+    app.commit_selection_range = Some((0, 0));
+    app.reload_inline_selection().unwrap();
+    let file_idx = loaded_file_idx(&app, &path);
+    assert!(
+        !app.is_file_idx_reviewed(file_idx),
+        "c2 changes the file again, so c1's mark must not cover it"
+    );
+    assert!(!app.should_collapse_file(file_idx));
+    assert_eq!(app.review_progress().0, 0);
+
+    app.commit_selection_range = Some((1, 1));
+    app.reload_inline_selection().unwrap();
+    assert!(app.is_file_idx_reviewed(loaded_file_idx(&app, &path)));
+}
+
+/// Files without hunks hash the same in every commit, so their review key
+/// must also name the selected commits.
+#[test]
+fn should_key_a_hunkless_file_to_the_selected_commits() {
+    let mut app = build_app(vec![normal_commit("c2"), normal_commit("c1")]);
+    app.review_commits = app.commit_list.clone();
+    let mut binary = commit_only_file(Path::new("data.bin"), Vec::new());
+    binary.is_binary = true;
+
+    app.commit_selection_range = Some((0, 0));
+    let key_c2 = app.file_review_key(&binary);
+    app.commit_selection_range = Some((1, 1));
+    let key_c1 = app.file_review_key(&binary);
+    app.commit_selection_range = Some((0, 1));
+    let key_all = app.file_review_key(&binary);
+    app.commit_selection_range = None;
+    let key_none = app.file_review_key(&binary);
+
+    assert_ne!(key_c2, key_c1);
+    assert_ne!(key_c2, binary.content_hash);
+    // The full range keeps the plain content hash, so a mark saved before
+    // review keys existed (seeded from `content_hash`) still matches.
+    assert_eq!(key_all, binary.content_hash);
+    assert_eq!(key_none, binary.content_hash);
+}
+
+/// A file with hunks is keyed by its diff alone, so the same diff reads
+/// reviewed in any view showing it.
+#[test]
+fn should_key_a_file_with_hunks_by_its_diff_alone() {
+    let mut app = build_app(vec![normal_commit("c2"), normal_commit("c1")]);
+    app.review_commits = app.commit_list.clone();
+    let file = commit_only_file(Path::new("src/a.rs"), vec![one_line_hunk()]);
+
+    app.commit_selection_range = Some((0, 0));
+    let key_c2 = app.file_review_key(&file);
+    app.commit_selection_range = Some((1, 1));
+    let key_c1 = app.file_review_key(&file);
+
+    assert_eq!(key_c2, file.content_hash);
+    assert_eq!(key_c1, file.content_hash);
 }

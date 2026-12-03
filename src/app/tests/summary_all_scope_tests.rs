@@ -500,7 +500,7 @@ fn should_reveal_a_file_hidden_by_noreviewed_for_the_jump() {
     ));
     assert!(app.file_idx_passes_filter(1));
     assert!(!app.show_reviewed());
-    assert!(app.session.is_file_reviewed(&PathBuf::from(B)));
+    assert!(app.session.is_file_scope_reviewed(&PathBuf::from(B)));
 
     // the next jump replaces the reveal, and the file is hidden again
     open_summary(&mut app, SummaryScope::All);

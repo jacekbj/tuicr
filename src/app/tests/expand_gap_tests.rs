@@ -315,7 +315,10 @@ fn hunk_navigation_crosses_asymmetric_files_with_hidden_middle_file() {
         let mut app = build_app_with_files(files, 100);
         app.diff_view_mode = mode;
         let hidden = app.diff_files[1].display_path().clone();
-        app.session.get_file_mut(&hidden).unwrap().reviewed = true;
+        app.session
+            .get_file_mut(&hidden)
+            .unwrap()
+            .mark_scope_reviewed();
         app.set_show_reviewed(false);
         let last_path = app.diff_files[2].display_path().clone();
         app.session
@@ -635,7 +638,7 @@ fn should_keep_file_and_hunk_reviewed_state_independent() {
     app.toggle_hunk_reviewed();
     app.toggle_reviewed_for_file_idx(0, false);
 
-    assert!(app.session.is_file_reviewed(&path));
+    assert!(app.session.is_file_scope_reviewed(&path));
     assert!(app.session.is_hunk_reviewed(&path, &key));
 }
 
@@ -1620,8 +1623,8 @@ fn should_update_current_file_when_navigating_to_remote_comment() {
 
     app.toggle_reviewed();
 
-    assert!(!app.session.is_file_reviewed(&PathBuf::from("a.rs")));
-    assert!(app.session.is_file_reviewed(&PathBuf::from("b.rs")));
+    assert!(!app.session.is_file_scope_reviewed(&PathBuf::from("a.rs")));
+    assert!(app.session.is_file_scope_reviewed(&PathBuf::from("b.rs")));
 }
 
 #[test]

@@ -325,7 +325,7 @@ fn should_stage_both_paths_of_reviewed_rename() {
     app.session
         .get_file_mut(&PathBuf::from("new.txt"))
         .unwrap()
-        .reviewed = true;
+        .mark_scope_reviewed();
 
     app.stage_reviewed_files();
 
@@ -343,7 +343,7 @@ fn should_keep_wrap_preference_when_staging_empties_the_diff() {
     app.session
         .get_file_mut(&PathBuf::from("new.txt"))
         .unwrap()
-        .reviewed = true;
+        .mark_scope_reviewed();
 
     app.stage_reviewed_files();
 
@@ -370,7 +370,7 @@ fn should_stage_only_destination_of_reviewed_copy() {
     app.session
         .get_file_mut(&PathBuf::from("new.txt"))
         .unwrap()
-        .reviewed = true;
+        .mark_scope_reviewed();
 
     app.stage_reviewed_files();
 
@@ -654,13 +654,13 @@ fn should_persist_full_local_reload_invalidation() {
         .files
         .get_mut(initial.display_path())
         .expect("file should be registered");
-    initial_review.reviewed = true;
+    initial_review.mark_scope_reviewed();
     initial_review.reviewed_hunks.extend(initial_keys.clone());
     app.session
         .files
         .get_mut(absent.display_path())
         .expect("absent file should be registered")
-        .reviewed = true;
+        .mark_scope_reviewed();
     let path = app
         .save_current_session_merging_external()
         .expect("initial session should save");
@@ -674,7 +674,7 @@ fn should_persist_full_local_reload_invalidation() {
         .get(initial.display_path())
         .expect("live file should remain registered");
     assert_eq!(live.content_hash, Some(2));
-    assert!(!live.reviewed);
+    assert!(!live.is_scope_reviewed());
     let persisted =
         crate::persistence::storage::load_session(&path).expect("persisted session should load");
     let saved = persisted
@@ -682,7 +682,7 @@ fn should_persist_full_local_reload_invalidation() {
         .get(initial.display_path())
         .expect("persisted file should remain registered");
     assert_eq!(saved.content_hash, Some(2));
-    assert!(!saved.reviewed);
+    assert!(!saved.is_scope_reviewed());
     assert_eq!(
         saved.reviewed_hunks,
         [initial_keys[0].clone()].into_iter().collect()
@@ -692,7 +692,7 @@ fn should_persist_full_local_reload_invalidation() {
         .get(absent.display_path())
         .expect("absent persisted entry should remain");
     assert_eq!(absent_saved.content_hash, Some(3));
-    assert!(absent_saved.reviewed);
+    assert!(absent_saved.is_scope_reviewed());
 }
 
 #[test]
@@ -711,7 +711,7 @@ fn should_preserve_dirty_state_and_external_comment_during_manual_reload() {
         .files
         .get_mut(initial_b.display_path())
         .expect("file should be registered")
-        .reviewed = true;
+        .mark_scope_reviewed();
     app.dirty = true;
     let mut external =
         crate::persistence::storage::load_session(&path).expect("persisted session should load");
@@ -736,7 +736,7 @@ fn should_preserve_dirty_state_and_external_comment_during_manual_reload() {
             .files
             .get(initial_b.display_path())
             .expect("live file should remain registered")
-            .reviewed
+            .is_scope_reviewed()
     );
     assert_eq!(
         app.session
@@ -754,7 +754,7 @@ fn should_preserve_dirty_state_and_external_comment_during_manual_reload() {
             .files
             .get(initial_b.display_path())
             .expect("persisted file should remain registered")
-            .reviewed
+            .is_scope_reviewed()
     );
     assert_eq!(
         persisted
@@ -802,7 +802,7 @@ fn should_surface_persistence_failure_after_staging() {
         .files
         .get_mut(initial.display_path())
         .expect("file should be registered")
-        .reviewed = true;
+        .mark_scope_reviewed();
     app.save_current_session_merging_external()
         .expect("initial session should save");
     reviews.fail_writes();
@@ -1226,7 +1226,7 @@ fn should_refresh_symbolic_revision_range_in_place() {
     app.session
         .get_file_mut(old.display_path())
         .expect("old file registered")
-        .reviewed = true;
+        .mark_scope_reviewed();
     app.session.review_comments.push(crate::model::Comment::new(
         "keep me".to_string(),
         crate::model::CommentType::from_id("note"),
@@ -1266,7 +1266,7 @@ fn should_refresh_symbolic_revision_range_in_place() {
         DiffSource::CommitRange(vec!["c1".to_string(), "c2".to_string(), "c3".to_string()])
     );
     assert!(
-        app.session.is_file_reviewed(&PathBuf::from("a.rs")),
+        app.session.is_file_scope_reviewed(&PathBuf::from("a.rs")),
         "unchanged file lost its reviewed mark"
     );
     assert_eq!(app.session.review_comments.len(), 1, "comment was dropped");
@@ -1303,7 +1303,7 @@ fn should_reset_reviewed_mark_when_a_refreshed_file_changes() {
     app.session
         .get_file_mut(old.display_path())
         .expect("old file registered")
-        .reviewed = true;
+        .mark_scope_reviewed();
     app.diff_source = DiffSource::CommitRange(vec!["c1".to_string(), "c2".to_string()]);
     app.revision_review = Some(RevisionReview {
         range: ResolvedRevisionRange::from_owned_commit_ids(
@@ -1330,7 +1330,7 @@ fn should_reset_reviewed_mark_when_a_refreshed_file_changes() {
         _ => panic!("expected a reloaded range"),
     }
     assert!(
-        !app.session.is_file_reviewed(&PathBuf::from("a.rs")),
+        !app.session.is_file_scope_reviewed(&PathBuf::from("a.rs")),
         "a changed file kept its reviewed mark"
     );
 }
@@ -1394,7 +1394,7 @@ fn build_refreshable_app(
             app.session
                 .get_file_mut(file.display_path())
                 .expect("initial file should be registered")
-                .reviewed = true;
+                .mark_scope_reviewed();
         }
         app.session.review_comments.push(Comment::new(
             "keep me".to_string(),
@@ -1512,7 +1512,7 @@ fn should_refresh_a_narrowed_range_and_reopen_with_comments_and_marks() {
     .expect("lookup should succeed")
     .expect("the refreshed range must reopen");
     assert!(
-        reopened.is_file_reviewed(&PathBuf::from("a.rs")),
+        reopened.is_file_scope_reviewed(&PathBuf::from("a.rs")),
         "reopening the refreshed range lost the reviewed mark"
     );
     assert_eq!(
@@ -1549,7 +1549,7 @@ fn should_merge_a_session_already_saved_under_the_refreshed_slug() {
     existing
         .get_file_mut(&PathBuf::from("a.rs"))
         .expect("existing file should be registered")
-        .reviewed = true;
+        .mark_scope_reviewed();
     existing.review_comments.push(Comment::new(
         "already there".to_string(),
         CommentType::from_id("note"),
@@ -1563,7 +1563,8 @@ fn should_merge_a_session_already_saved_under_the_refreshed_slug() {
     app.session
         .get_file_mut(&PathBuf::from("a.rs"))
         .expect("live file should be registered")
-        .reviewed = false;
+        .reviewed_diffs
+        .clear();
     // Another writer added to the old file after the app's last poll.
     let old_path = app
         .session_path
@@ -1593,7 +1594,7 @@ fn should_merge_a_session_already_saved_under_the_refreshed_slug() {
         "the transition dropped a comment (its own, the existing slug's, or an external write)"
     );
     assert!(
-        app.session.is_file_reviewed(&PathBuf::from("a.rs")),
+        app.session.is_file_scope_reviewed(&PathBuf::from("a.rs")),
         "the existing session's reviewed mark was not adopted"
     );
 }

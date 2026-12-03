@@ -878,7 +878,7 @@ mod tests {
                     vec![make_file("src/main.rs", vec![make_hunk(1, 20)])]
                 });
                 let mut review = FileReview::new(path.clone(), FileStatus::Modified, 0);
-                review.reviewed = true;
+                review.mark_scope_reviewed();
                 let comments: Vec<_> = (0..3)
                     .map(|_| {
                         Comment::new_with_range(
@@ -907,7 +907,7 @@ mod tests {
                 for id in [&ids[0], &ids[2]] {
                     assert!(app.session.find_comment_by_id(id).is_some());
                 }
-                assert!(app.session.is_file_reviewed(&path));
+                assert!(app.session.is_file_scope_reviewed(&path));
                 draw_summary(&mut app, 80, 12);
                 assert_eq!(app.summary_state.selected_comment, 1);
                 assert_eq!(
@@ -923,7 +923,7 @@ mod tests {
                 assert!(loaded.find_comment_by_id(&ids[1]).is_none());
                 assert!(loaded.find_comment_by_id(&ids[0]).is_some());
                 assert!(loaded.find_comment_by_id(&ids[2]).is_some());
-                assert!(loaded.is_file_reviewed(&path));
+                assert!(loaded.is_file_scope_reviewed(&path));
                 // Delete the last item, then the final remaining item, with a render between inputs.
                 assert!(app.delete_selected_summary_comment());
                 draw_summary(&mut app, 80, 12);
@@ -936,7 +936,7 @@ mod tests {
                 app.save_current_session_merging_external().unwrap();
                 let loaded = crate::persistence::storage::load_session(&saved).unwrap();
                 assert!(!loaded.has_comments());
-                assert!(loaded.is_file_reviewed(&path));
+                assert!(loaded.is_file_scope_reviewed(&path));
             }
         }
     }
@@ -1346,7 +1346,9 @@ mod tests {
                         .files
                         .get_mut(&path)
                         .expect("registered review file");
-                    review.reviewed = file_reviewed;
+                    if file_reviewed {
+                        review.mark_scope_reviewed();
+                    }
                     review.reviewed_hunks.insert(hunk_key.clone());
                 }
                 app.rebuild_annotations();
@@ -1361,7 +1363,7 @@ mod tests {
 
                 assert_eq!(app.input_mode, InputMode::Normal);
                 assert!(!app.is_single_file_view);
-                assert_eq!(app.session.is_file_reviewed(&path), file_reviewed);
+                assert_eq!(app.session.is_file_scope_reviewed(&path), file_reviewed);
                 assert!(app.session.is_hunk_reviewed(&path, &hunk_key));
                 assert_eq!(
                     app.revealed_reviewed_file.as_ref(),
@@ -1401,7 +1403,7 @@ mod tests {
                 .files
                 .get_mut(&path)
                 .expect("registered review file");
-            review.reviewed = true;
+            review.mark_scope_reviewed();
             review.reviewed_hunks.insert(hunk_key.clone());
         }
         app.is_single_file_view = true;
@@ -1436,7 +1438,7 @@ mod tests {
         assert!(app.is_single_file_view);
         assert!(app.revealed_reviewed_file.is_none());
         assert!(app.revealed_reviewed_hunk.is_none());
-        assert!(app.session.is_file_reviewed(&path));
+        assert!(app.session.is_file_scope_reviewed(&path));
         assert!(app.session.is_hunk_reviewed(&path, &hunk_key));
 
         draw_summary(&mut app, 120, 30);
@@ -1445,7 +1447,7 @@ mod tests {
         assert_eq!(app.input_mode, InputMode::Summary);
         assert!(app.delete_selected_summary_comment());
         assert!(app.session.find_comment_by_id(&ids[0]).is_none());
-        assert!(app.session.is_file_reviewed(&path));
+        assert!(app.session.is_file_scope_reviewed(&path));
         assert!(app.session.is_hunk_reviewed(&path, &hunk_key));
     }
 

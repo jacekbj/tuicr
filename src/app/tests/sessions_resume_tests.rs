@@ -876,7 +876,7 @@ fn should_save_the_outgoing_session_when_switching_local_targets() {
 
     // then — the mark reached disk and the new review starts clean
     let saved = crate::persistence::storage::load_session(&outgoing_path).expect("load");
-    assert!(saved.files.values().any(|f| f.reviewed));
+    assert!(saved.files.values().any(|f| f.is_scope_reviewed()));
     assert!(!app.dirty);
 }
 
@@ -962,7 +962,7 @@ fn should_keep_the_dirty_review_open_when_the_outgoing_save_fails() {
     assert!(result.is_err());
     assert!(app.dirty);
     assert!(matches!(app.diff_source, DiffSource::Staged));
-    assert!(app.session.files[Path::new("staged.py")].reviewed);
+    assert!(app.session.files[Path::new("staged.py")].is_scope_reviewed());
 }
 
 #[test]
@@ -980,9 +980,9 @@ fn should_keep_the_outgoing_mark_when_resuming_the_open_session() {
     app.save_current_session_merging_external().expect("save");
 
     // then — the mark survives in memory and on disk
-    assert!(app.session.files[Path::new("staged.py")].reviewed);
+    assert!(app.session.files[Path::new("staged.py")].is_scope_reviewed());
     let disk = crate::persistence::storage::load_session(&path).expect("load");
-    assert!(disk.files[Path::new("staged.py")].reviewed);
+    assert!(disk.files[Path::new("staged.py")].is_scope_reviewed());
 }
 
 #[test]
@@ -1048,7 +1048,10 @@ fn should_save_the_outgoing_session_through_every_loader_once_the_switch_succeed
 
         // then
         let saved = crate::persistence::storage::load_session(&outgoing_path).expect("load");
-        assert!(saved.files.values().any(|f| f.reviewed), "{name}");
+        assert!(
+            saved.files.values().any(|f| f.is_scope_reviewed()),
+            "{name}"
+        );
         assert!(!app.dirty, "{name}");
     }
 }
@@ -1065,9 +1068,9 @@ fn should_not_save_the_outgoing_session_when_the_resume_finds_nothing_to_load() 
 
     // then — nothing was written and the unsaved mark is still pending
     let disk = crate::persistence::storage::load_session(&outgoing_path).expect("load");
-    assert!(!disk.files.values().any(|f| f.reviewed));
+    assert!(!disk.files.values().any(|f| f.is_scope_reviewed()));
     assert!(app.dirty);
-    assert!(app.session.files[Path::new("staged.py")].reviewed);
+    assert!(app.session.files[Path::new("staged.py")].is_scope_reviewed());
 }
 
 #[test]
@@ -1086,7 +1089,7 @@ fn should_not_save_the_outgoing_session_when_a_resume_cannot_open_the_target() {
 
         // then
         let disk = crate::persistence::storage::load_session(&outgoing_path).expect("load");
-        assert!(!disk.files.values().any(|f| f.reviewed));
+        assert!(!disk.files.values().any(|f| f.is_scope_reviewed()));
         assert!(app.dirty);
     }
 }

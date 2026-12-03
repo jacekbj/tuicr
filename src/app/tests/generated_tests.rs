@@ -315,11 +315,17 @@ fn space_expands_a_reviewed_file_without_un_reviewing_it() {
 
     assert!(app.toggle_file_collapse());
     assert!(!collapsed(&app, "src/main.rs"));
-    assert!(app.session.is_file_reviewed(&PathBuf::from("src/main.rs")));
+    assert!(
+        app.session
+            .is_file_scope_reviewed(&PathBuf::from("src/main.rs"))
+    );
 
     assert!(app.toggle_file_collapse());
     assert!(collapsed(&app, "src/main.rs"));
-    assert!(app.session.is_file_reviewed(&PathBuf::from("src/main.rs")));
+    assert!(
+        app.session
+            .is_file_scope_reviewed(&PathBuf::from("src/main.rs"))
+    );
 }
 
 #[test]

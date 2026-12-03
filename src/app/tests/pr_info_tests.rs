@@ -261,7 +261,7 @@ fn should_select_first_visible_file_when_hiding_reviewed_files_at_startup() {
         .files
         .get_mut(&PathBuf::from("src/lib.rs"))
         .expect("registered file")
-        .reviewed = true;
+        .mark_scope_reviewed();
     app.rebuild_annotations();
 
     app.init_show_reviewed(false);
@@ -418,7 +418,10 @@ fn should_collapse_pr_description_to_one_row_when_marked_reviewed() {
         "rows below the panel shift up by the collapsed rows"
     );
     // The file under the panel is untouched.
-    assert!(!app.session.is_file_reviewed(&PathBuf::from("src/lib.rs")));
+    assert!(
+        !app.session
+            .is_file_scope_reviewed(&PathBuf::from("src/lib.rs"))
+    );
 
     let mut lines = Vec::new();
     let mut line_idx = 0usize;
@@ -454,7 +457,10 @@ fn should_toggle_file_not_description_when_cursor_is_on_a_file() {
     app.toggle_reviewed();
 
     assert!(!app.session.pr_description_reviewed);
-    assert!(app.session.is_file_reviewed(&PathBuf::from("src/lib.rs")));
+    assert!(
+        app.session
+            .is_file_scope_reviewed(&PathBuf::from("src/lib.rs"))
+    );
 }
 
 #[test]

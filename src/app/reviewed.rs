@@ -31,11 +31,10 @@ impl App {
             return;
         }
         let reviewed_paths: Vec<_> = self
-            .session
-            .files
+            .diff_files
             .iter()
-            .filter(|(_, review)| review.reviewed)
-            .map(|(path, _)| path.clone())
+            .filter(|file| !file.is_commit_message && self.is_file_reviewed(file))
+            .map(|file| file.display_path().clone())
             .collect();
         if reviewed_paths.is_empty() {
             self.set_warning("No reviewed files to stage");
@@ -356,10 +355,10 @@ impl App {
     }
 
     pub fn toggle_reviewed_for_file_idx(&mut self, file_idx: usize, adjust_cursor: bool) {
-        let Some(path) = self
+        let Some((path, review_key)) = self
             .diff_files
             .get(file_idx)
-            .map(|file| file.display_path().clone())
+            .map(|file| (file.display_path().clone(), self.file_review_key(file)))
         else {
             return;
         };
@@ -369,7 +368,7 @@ impl App {
         // so a `Space` override from before must not keep it open or shut.
         self.collapse_override.remove(&path);
         if let Some(review) = self.session.get_file_mut(&path) {
-            review.reviewed = !review.reviewed;
+            review.toggle_reviewed_for(review_key);
             self.dirty = true;
 
             // Update current_file_idx before rebuilding annotations:
@@ -459,6 +458,50 @@ impl App {
         })
     }
 
+    /// Key naming the diff of `file` as the current view shows it, the unit a
+    /// file-level reviewed mark (`r`) covers.
+    ///
+    /// Normally the diff's own `content_hash`, so a commit, a narrowed range
+    /// and the whole range each have their own mark, and a mark comes back on
+    /// any view showing the same diff. A file without hunks (binary, too
+    /// large, rename-only) hashes the same in every commit, so under a strict
+    /// commit selection its key also names the selected commits; otherwise a
+    /// mark from one commit would carry over to every other.
+    pub fn file_review_key(&self, file: &DiffFile) -> u64 {
+        if !file.hunks.is_empty()
+            || !Self::is_strict_commit_selection(
+                self.commit_selection_range,
+                self.review_commits.len(),
+            )
+        {
+            return file.content_hash;
+        }
+        let Some((start, end)) = self.commit_selection_range else {
+            return file.content_hash;
+        };
+        let mut hasher = crate::hash::Fnv1aHasher::new();
+        hasher.write(&file.content_hash.to_le_bytes());
+        for commit in self.review_commits.iter().take(end + 1).skip(start) {
+            hasher.write(commit.id.as_bytes());
+            hasher.write(&[0]);
+        }
+        hasher.finish()
+    }
+
+    /// The single on-screen predicate for a file-level reviewed mark: whether
+    /// the diff of `file` that the current view shows was marked reviewed.
+    pub fn is_file_reviewed(&self, file: &DiffFile) -> bool {
+        self.session
+            .is_file_reviewed_for(file.display_path(), self.file_review_key(file))
+    }
+
+    /// [`Self::is_file_reviewed`] by index into `diff_files`.
+    pub fn is_file_idx_reviewed(&self, file_idx: usize) -> bool {
+        self.diff_files
+            .get(file_idx)
+            .is_some_and(|file| self.is_file_reviewed(file))
+    }
+
     pub fn is_hunk_reviewed(&self, file_idx: usize, hunk_idx: usize) -> bool {
         // Skip key computation (which hashes every hunk in the file) when this
         // file has no reviewed hunks — the common case for users not using `R`.
@@ -510,7 +553,7 @@ impl App {
         {
             return entry.collapsed;
         }
-        self.session.is_file_reviewed(path)
+        self.is_file_reviewed(file)
             || (self.collapse_generated && self.generated_files.contains(path))
     }
 
@@ -724,10 +767,7 @@ impl App {
         // the count.
         self.diff_files
             .iter()
-            .filter(|file| {
-                self.file_matches_patterns(file)
-                    && self.session.is_file_reviewed(file.display_path())
-            })
+            .filter(|file| self.file_matches_patterns(file) && self.is_file_reviewed(file))
             .count()
     }
 

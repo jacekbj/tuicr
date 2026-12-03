@@ -512,7 +512,7 @@ fn should_clear_emptied_worktree_targets_without_dropping_session_comments() {
         let mut app = build_app(vec![make_diff_file("a.rs", 1)], source.clone());
         app.session.add_diff_file(&app.diff_files[0]);
         let file = app.session.files.get_mut(Path::new("a.rs")).unwrap();
-        file.reviewed = true;
+        file.mark_scope_reviewed();
         file.add_file_comment(Comment::new("keep comment".into(), CommentType::None, None));
         if narrowed {
             app.review_commits = vec![App::staged_commit_entry(), watch_commit("c1")];
@@ -534,7 +534,7 @@ fn should_clear_emptied_worktree_targets_without_dropping_session_comments() {
         assert!(app.diff_files.is_empty());
         assert_eq!(app.empty_review_placeholder(), Some(message));
         let file = &app.session.files[Path::new("a.rs")];
-        assert!(file.reviewed);
+        assert!(file.is_scope_reviewed());
         assert_eq!(file.file_comments[0].content, "keep comment");
         assert!(!deliver(&mut app, request.clone(), event()));
     }
@@ -580,7 +580,7 @@ fn should_unmark_a_reviewed_file_when_a_watch_tick_changes_it() {
     let mut app = build_app(vec![make_diff_file("a.rs", 1)], DiffSource::WorkingTree);
     app.toggle_reviewed_for_file_idx(0, false);
     assert!(
-        app.session.is_file_reviewed(&PathBuf::from("a.rs")),
+        app.session.is_file_scope_reviewed(&PathBuf::from("a.rs")),
         "test setup: the file must start out reviewed"
     );
 
@@ -596,7 +596,7 @@ fn should_unmark_a_reviewed_file_when_a_watch_tick_changes_it() {
     );
 
     assert!(
-        !app.session.is_file_reviewed(&PathBuf::from("a.rs")),
+        !app.session.is_file_scope_reviewed(&PathBuf::from("a.rs")),
         "a watched content change must clear the reviewed mark"
     );
     assert_eq!(
@@ -632,7 +632,7 @@ fn should_keep_a_reviewed_file_marked_when_a_watch_tick_changes_a_different_file
     );
 
     assert!(
-        app.session.is_file_reviewed(&PathBuf::from("a.rs")),
+        app.session.is_file_scope_reviewed(&PathBuf::from("a.rs")),
         "an untouched file must keep its reviewed mark"
     );
     assert_eq!(
@@ -734,7 +734,7 @@ fn should_not_restore_a_cleared_reviewed_mark_when_the_session_watcher_runs_afte
         },
     );
     assert!(
-        !app.session.is_file_reviewed(&PathBuf::from("a.rs")),
+        !app.session.is_file_scope_reviewed(&PathBuf::from("a.rs")),
         "test setup: the diff watch tick must have cleared the mark first"
     );
 
@@ -744,7 +744,7 @@ fn should_not_restore_a_cleared_reviewed_mark_when_the_session_watcher_runs_afte
     app.poll_persisted_session_changes();
 
     assert!(
-        !app.session.is_file_reviewed(&PathBuf::from("a.rs")),
+        !app.session.is_file_scope_reviewed(&PathBuf::from("a.rs")),
         "the session watcher must not restore a mark the diff watcher cleared"
     );
 }

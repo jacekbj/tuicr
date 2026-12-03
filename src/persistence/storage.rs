@@ -1694,7 +1694,7 @@ mod tests {
         session
             .get_file_mut(&PathBuf::from("src/main.rs"))
             .unwrap()
-            .reviewed = true;
+            .mark_scope_reviewed();
         let path = save_session(&session).unwrap();
         assert!(path.exists());
 
@@ -1970,7 +1970,7 @@ mod tests {
         session
             .get_file_mut(&PathBuf::from("src/main.rs"))
             .unwrap()
-            .reviewed = true;
+            .mark_scope_reviewed();
         let path = save_session(&session).unwrap();
 
         assert!(!delete_session_if_empty(&path).unwrap());

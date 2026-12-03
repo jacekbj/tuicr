@@ -501,9 +501,13 @@ When a pull request opens with a narrowed range, the message appears once the se
 loaded. When the PR's diff base or its known commit list changes, a reload resets the selection to
 all commits.
 
-Reviewed marks belong to the whole review, not to the selected commits: pressing `r` on a file
-while narrowed to one commit marks the entire cumulative file, and the mark stays when you
-widen or change the selection.
+A file's reviewed mark covers the diff you saw when you pressed `r`. Marked while one commit is
+selected, the file is reviewed in that commit's view only: a later commit that changes it again
+shows it unreviewed and expanded, and returning to the first commit shows the mark again. The same
+goes for any narrowed range and for the whole range, so marking every commit one by one does not
+mark the cumulative diff. Files without hunks (binary, too large, rename-only) are keyed to the
+selected commits as well, so they do not carry over either. Hunk marks (`R`) follow the hunk's
+content, so a hunk left unchanged by a later commit stays reviewed in every view that shows it.
 
 | Key | Action |
 |-----|--------|

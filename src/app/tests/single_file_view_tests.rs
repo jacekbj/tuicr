@@ -815,7 +815,7 @@ fn reviewed_banner_keeps_annotations_aligned_with_rendered_rows() {
     // Single-file view renders the focused file under a "Marked reviewed"
     // banner, so both the annotation stream and the height model grow by
     // exactly that one row.
-    assert!(app.session.is_file_reviewed(&PathBuf::from("a.rs")));
+    assert!(app.session.is_file_scope_reviewed(&PathBuf::from("a.rs")));
     assert_eq!(app.line_annotations.len(), before + 1);
     assert_eq!(app.line_annotations.len(), app.total_lines());
     assert!(matches!(

@@ -114,7 +114,7 @@ impl App {
         let mut total = 0;
         for file in self.progress_population() {
             total += 1;
-            if self.session.is_file_reviewed(file.display_path()) {
+            if self.is_file_reviewed(file) {
                 reviewed += 1;
             }
         }
@@ -131,7 +131,7 @@ impl App {
         let mut progress = ChangeProgress::default();
         for file in self.progress_population() {
             let review = self.session.files.get(file.display_path());
-            let file_reviewed = review.is_some_and(|review| review.reviewed);
+            let file_reviewed = self.is_file_reviewed(file);
             // Hunk keys hash every hunk, so compute them only for files that
             // have marked hunks and are not reviewed as a whole.
             let marked_keys = review

@@ -58,7 +58,7 @@ impl App {
             return true;
         }
         self.file_matches_patterns(file)
-            && (self.file_filter.show_reviewed || !self.session.is_file_reviewed(path))
+            && (self.file_filter.show_reviewed || !self.is_file_reviewed(file))
     }
 
     /// `file_passes_filter` by index, for the loops that only carry an index.

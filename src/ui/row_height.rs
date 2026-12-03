@@ -1614,7 +1614,7 @@ mod tests {
                 .session
                 .get_file_mut(&path)
                 .expect("commented file registered");
-            review.reviewed = true;
+            review.mark_scope_reviewed();
             review.reviewed_hunks.insert(hunk_key);
 
             // Begin where a normal focused reviewed file would be: the file
@@ -1643,7 +1643,7 @@ mod tests {
 
             assert_eq!(app.input_mode, InputMode::Normal);
             assert!(!app.is_single_file_view, "mode {mode:?}");
-            assert!(app.session.is_file_reviewed(&path), "mode {mode:?}");
+            assert!(app.session.is_file_scope_reviewed(&path), "mode {mode:?}");
             assert!(app.is_hunk_reviewed(file_idx, 0), "mode {mode:?}");
             assert!(!app.should_collapse_file(file_idx), "mode {mode:?}");
             assert!(!app.should_collapse_hunk(file_idx, 0), "mode {mode:?}");
@@ -1807,11 +1807,17 @@ mod tests {
         // Collapsed continuous view, then single-file view with the banner.
         let mut app = make_app();
         let path = app.diff_files[0].display_path().clone();
-        app.session.get_file_mut(&path).unwrap().reviewed = true;
+        app.session
+            .get_file_mut(&path)
+            .unwrap()
+            .mark_scope_reviewed();
         assert_shared_rows_match(&mut app, &["FileHeader"]);
         app.is_single_file_view = true;
         app.diff_state.current_file_idx = 0;
-        app.session.get_file_mut(&path).unwrap().reviewed = true;
+        app.session
+            .get_file_mut(&path)
+            .unwrap()
+            .mark_scope_reviewed();
         let unified = shared_builder_rows(&mut app, DiffViewMode::Unified);
         assert!(
             unified.iter().any(|(b, _)| *b == "ReviewedBanner"),
@@ -1880,7 +1886,10 @@ mod tests {
         let mut app = section_app();
         let idx = app.diff_files.iter().position(|f| !f.is_binary).unwrap();
         let path = app.diff_files[idx].display_path().clone();
-        app.session.get_file_mut(&path).unwrap().reviewed = true;
+        app.session
+            .get_file_mut(&path)
+            .unwrap()
+            .mark_scope_reviewed();
         for mode in [DiffViewMode::Unified, DiffViewMode::SideBySide] {
             let rows = shared_builder_rows(&mut app, mode);
             assert!(
