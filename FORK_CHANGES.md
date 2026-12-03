@@ -7,6 +7,26 @@ don't conflict with it.
 
 Each entry says what changed, how to use it, and where it landed.
 
+## 2026-12-03: Review progress in hunks and lines
+
+Landed in [#3](https://github.com/jacekbj/tuicr/pull/3).
+
+- The file tree title shows the share of hunks and changed lines reviewed next
+  to the files fraction: `Files · 3/12 · 41% hunks · 37% lines`.
+- A hunk counts when its file is reviewed (`r`) or the hunk is marked (`R`).
+  Lines are the added and removed lines of counted hunks; context lines are
+  left out. Percentages round down, so `100%` means done.
+- Counts cover the same files as the files fraction: `i`/`e` filters apply,
+  `:set noreviewed` does not, and generated files drop out when
+  `[generated] count` is off.
+- The tree widens to fit the full title, within its cap of a fifth of the
+  terminal. A narrower tree shows `Files · 3/12 · 41%h · 37%l`, then just
+  `Files · 3/12`.
+- Docs: `docs/KEYBINDINGS.md` ("Review progress"), `docs/CONFIG.md`,
+  `docs/INTERNALS.md`. Tests: e2e `tree/progress_hunks_and_lines` (and
+  `tree/width_fits_content` updated for the wider title); unit tests in
+  `src/app/tests/review_progress_tests.rs` and `src/ui/file_list.rs`.
+
 ## 2026-12-03: Comments overview in `:summary` (All scope)
 
 Landed in [#2](https://github.com/jacekbj/tuicr/pull/2).

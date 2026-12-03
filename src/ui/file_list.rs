@@ -26,7 +26,10 @@ pub(super) fn render_file_list(
     let focused = app.focused_panel == FocusedPanel::FileList;
 
     let mut block = Block::default()
-        .title(file_list_title(app))
+        .title(file_list_title(
+            app,
+            usize::from(area.width.saturating_sub(2)),
+        ))
         .borders(Borders::ALL)
         .style(styles::panel_style(&app.theme))
         .border_style(styles::border_style(&app.theme, focused));
@@ -190,17 +193,22 @@ pub(super) fn file_list_desired_width(app: &App, lines: &[Line]) -> u16 {
         return u16::MAX;
     }
     let rows = lines.iter().map(|line| line.width() + 1).max().unwrap_or(0);
-    let title = file_list_title(app).width();
+    let title = file_list_title(app, usize::MAX).width();
     let footer = filter_footer(app).map_or(0, |line| line.width());
     u16::try_from(rows.max(title).max(footer) + 2).unwrap_or(u16::MAX)
 }
 
-fn file_list_title(app: &App) -> String {
+/// The tree title: review progress, then what a filter hides and how many
+/// files are generated. Progress reads `Files · 3/12 · 41% hunks · 37% lines`
+/// and shortens to `Files · 3/12 · 41%h · 37%l`, then to `Files · 3/12`, to fit
+/// `max_width`; the last form is clipped if need be.
+fn file_list_title(app: &App, max_width: usize) -> String {
     let (reviewed, total) = app.review_progress();
-    let mut title = format!(" Files \u{00b7} {reviewed}/{total} ");
+    let change = app.change_progress();
+    let mut suffix = String::new();
     // A filter changes what the counts above mean, so say how much is hidden.
     if app.file_filter_active() {
-        title.push_str(&format!(
+        suffix.push_str(&format!(
             "\u{00b7} {} of {} ",
             app.file_count(),
             app.unfiltered_file_count()
@@ -208,9 +216,28 @@ fn file_list_title(app: &App) -> String {
     }
     let generated = app.generated_file_count();
     if generated > 0 {
-        title.push_str(&format!("\u{00b7} {generated} generated "));
+        suffix.push_str(&format!("\u{00b7} {generated} generated "));
     }
-    title
+
+    let files = format!("Files \u{00b7} {reviewed}/{total}");
+    let mut candidates = Vec::new();
+    if let (Some(hunks), Some(lines)) = (change.hunk_percent(), change.line_percent()) {
+        candidates.push(format!(
+            "{files} \u{00b7} {hunks}% hunks \u{00b7} {lines}% lines"
+        ));
+        candidates.push(format!("{files} \u{00b7} {hunks}%h \u{00b7} {lines}%l"));
+    }
+    candidates.push(files);
+
+    let mut titles: Vec<String> = candidates
+        .into_iter()
+        .map(|progress| format!(" {progress} {suffix}"))
+        .collect();
+    let fits = titles
+        .iter()
+        .position(|title| title.width() <= max_width)
+        .unwrap_or(titles.len() - 1);
+    titles.swap_remove(fits)
 }
 
 /// Leading `│` border plus one space before the prompt sigil.
@@ -574,6 +601,90 @@ mod tests {
             text.contains("1/2"),
             "expected progress over the whole population, got:\n{text}"
         );
+    }
+
+    /// Give every file one hunk with a single added line, so the title has
+    /// hunks and lines to report.
+    fn with_one_hunk_each(mut app: App) -> App {
+        for (idx, file) in app.diff_files.iter_mut().enumerate() {
+            file.hunks.push(crate::model::DiffHunk {
+                header: "@@ -0,0 +1,1 @@".into(),
+                lines: vec![DiffLine {
+                    origin: crate::model::LineOrigin::Addition,
+                    content: format!("line {idx}"),
+                    raw_content: None,
+                    old_lineno: None,
+                    new_lineno: Some(1),
+                    highlighted_spans: None,
+                    stage: None,
+                }],
+                old_start: 0,
+                old_count: 0,
+                new_start: 1,
+                new_count: 1,
+            });
+        }
+        app
+    }
+
+    /// Top border of the file list drawn alone at `width` columns.
+    fn title_at_width(app: &mut App, width: u16) -> String {
+        let mut terminal = Terminal::new(TestBackend::new(width, 6)).unwrap();
+        terminal
+            .draw(|frame| render_alone(frame, app))
+            .expect("draw frame");
+        let text = buffer_text(terminal.backend().buffer());
+        text.lines().next().unwrap_or_default().to_string()
+    }
+
+    fn half_reviewed() -> App {
+        let mut app = with_one_hunk_each(app_with(&["a.rs", "b.rs"]));
+        app.toggle_reviewed_for_file_idx(0, false);
+        app
+    }
+
+    #[test]
+    fn should_show_hunk_and_line_progress_in_the_title() {
+        let mut app = half_reviewed();
+
+        let title = title_at_width(&mut app, 60);
+
+        assert!(
+            title.contains(" Files \u{00b7} 1/2 \u{00b7} 50% hunks \u{00b7} 50% lines "),
+            "{title}"
+        );
+    }
+
+    #[test]
+    fn should_abbreviate_the_percentages_before_dropping_the_files_label() {
+        let mut app = half_reviewed();
+
+        let title = title_at_width(&mut app, 30);
+
+        assert!(
+            title.contains(" Files \u{00b7} 1/2 \u{00b7} 50%h \u{00b7} 50%l "),
+            "{title}"
+        );
+    }
+
+    #[test]
+    fn should_drop_the_percentages_before_the_files_count() {
+        let mut app = half_reviewed();
+
+        let title = title_at_width(&mut app, 22);
+
+        assert!(title.contains(" Files \u{00b7} 1/2 "), "{title}");
+        assert!(!title.contains('%'), "{title}");
+    }
+
+    #[test]
+    fn should_leave_percentages_out_when_no_file_has_hunks() {
+        let mut app = app_with(&["logo.png"]);
+
+        let title = title_at_width(&mut app, 60);
+
+        assert!(title.contains(" Files \u{00b7} 0/1 "), "{title}");
+        assert!(!title.contains('%'), "{title}");
     }
 
     #[test]

@@ -110,24 +110,64 @@ impl App {
         if self.count_generated || self.generated_files.is_empty() {
             return (self.reviewed_count(), self.file_count());
         }
-        let filtered = self.file_filter_active();
         let mut reviewed = 0;
         let mut total = 0;
-        // Same population as `file_count`: files surviving the `i`/`e`
-        // patterns, so the fraction stays coherent while a filter is active.
-        for file in &self.diff_files {
-            let path = file.display_path();
-            if self.generated_files.contains(path)
-                || (filtered && !self.file_matches_patterns(file))
-            {
-                continue;
-            }
+        for file in self.progress_population() {
             total += 1;
-            if self.session.is_file_reviewed(path) {
+            if self.session.is_file_reviewed(file.display_path()) {
                 reviewed += 1;
             }
         }
         (reviewed, total)
+    }
+
+    /// Reviewed share of the hunks and changed lines, over the same files
+    /// `review_progress` counts.
+    ///
+    /// A hunk counts as reviewed when its file is reviewed or the hunk itself
+    /// is marked (`R`). Lines are the added and removed lines of those hunks;
+    /// context lines are left out, as they are not under review.
+    pub fn change_progress(&self) -> ChangeProgress {
+        let mut progress = ChangeProgress::default();
+        for file in self.progress_population() {
+            let review = self.session.files.get(file.display_path());
+            let file_reviewed = review.is_some_and(|review| review.reviewed);
+            // Hunk keys hash every hunk, so compute them only for files that
+            // have marked hunks and are not reviewed as a whole.
+            let marked_keys = review
+                .filter(|review| !file_reviewed && !review.reviewed_hunks.is_empty())
+                .map(|_| file.hunk_review_keys());
+            for (hunk_idx, hunk) in file.hunks.iter().enumerate() {
+                let changed = hunk
+                    .lines
+                    .iter()
+                    .filter(|line| line.origin != LineOrigin::Context)
+                    .count();
+                let hunk_reviewed = file_reviewed
+                    || marked_keys.as_ref().is_some_and(|keys| {
+                        review.is_some_and(|review| review.reviewed_hunks.contains(&keys[hunk_idx]))
+                    });
+                progress.hunks_total += 1;
+                progress.lines_total += changed;
+                if hunk_reviewed {
+                    progress.hunks_reviewed += 1;
+                    progress.lines_reviewed += changed;
+                }
+            }
+        }
+        progress
+    }
+
+    /// Files the progress indicator counts: those surviving the `i`/`e`
+    /// patterns, so the fraction stays coherent while a filter is active,
+    /// minus generated files when `[generated] count` is off.
+    fn progress_population(&self) -> impl Iterator<Item = &DiffFile> {
+        let filtered = self.file_filter_active();
+        let skip_generated = !self.count_generated;
+        self.diff_files.iter().filter(move |file| {
+            !(skip_generated && self.generated_files.contains(file.display_path()))
+                && (!filtered || self.file_matches_patterns(file))
+        })
     }
 
     /// Set the runtime collapse toggle, running detection if it was skipped
@@ -158,4 +198,30 @@ impl App {
     pub fn toggle_collapse_generated(&mut self) {
         self.set_collapse_generated(!self.collapse_generated);
     }
+}
+
+/// Reviewed and total hunks and changed lines, from `App::change_progress`.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct ChangeProgress {
+    pub hunks_reviewed: usize,
+    pub hunks_total: usize,
+    pub lines_reviewed: usize,
+    pub lines_total: usize,
+}
+
+impl ChangeProgress {
+    /// Whole percent of hunks reviewed, rounded down so 100% means done.
+    /// `None` when there are no hunks (only binary files, say).
+    pub fn hunk_percent(&self) -> Option<usize> {
+        floor_percent(self.hunks_reviewed, self.hunks_total)
+    }
+
+    /// Whole percent of changed lines reviewed, rounded down.
+    pub fn line_percent(&self) -> Option<usize> {
+        floor_percent(self.lines_reviewed, self.lines_total)
+    }
+}
+
+fn floor_percent(part: usize, whole: usize) -> Option<usize> {
+    (whole > 0).then(|| part * 100 / whole)
 }

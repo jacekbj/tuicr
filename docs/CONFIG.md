@@ -478,7 +478,7 @@ count = false
 | Key        | Default | Description                                                                                                                       |
 | ---------- | ------- | --------------------------------------------------------------------------------------------------------------------------------- |
 | `collapse` | `true`  | Hide the diff body of generated files, leaving the header row. `Space` expands one file; `:set generated!` toggles all of them.     |
-| `count`    | `true`  | Count generated files toward the `Files · reviewed/total` progress indicator. |
+| `count`    | `true`  | Count generated files (and their hunks and lines) toward the tree title's review progress. |
 
 Whenever generated files are detected (`collapse = true` or `count = false`), the file list title reports `N generated`, headers carry a `[generated]` label, and generated filenames are dimmed in the tree. A collapsed file's header also shows how many comments and visible remote threads its hidden body holds, for example `· 2 comments`.
 
