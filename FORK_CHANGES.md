@@ -9,7 +9,7 @@ Each entry says what changed, how to use it, and where it landed.
 
 ## 2026-12-03: Comments overview in `:summary` (All scope)
 
-Branch `feat/comments-overview`; not merged yet.
+Landed in [#2](https://github.com/jacekbj/tuicr/pull/2).
 
 - In `:summary`, `a` switches between **Pending** (unsubmitted local drafts,
   as before) and **All**: every comment of the review in diff order. All

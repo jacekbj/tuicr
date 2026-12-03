@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Fork feature (comments overview): `a` in :summary switches to the All scope, which lists remote threads (resolved
+# Covers jacekbj/tuicr#2 (fork): `a` in :summary switches to the All scope, which lists remote threads (resolved
 # muted, outdated at full weight), review summaries and PR conversation comments next to local comments. Enter jumps to
 # any of them: a resolved thread hidden by `:comments unresolved` is drawn for the jump, and a file hidden by
 # `:set noreviewed` is shown for it, without changing either setting. Remote entries are read-only.

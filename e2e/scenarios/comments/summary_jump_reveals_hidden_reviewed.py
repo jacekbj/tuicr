@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Fork feature (comments overview): Enter in :summary jumps to a comment in a file hidden by `:set noreviewed`. The file
+# Covers jacekbj/tuicr#2 (fork): Enter in :summary jumps to a comment in a file hidden by `:set noreviewed`. The file
 # is shown for the jump without turning `show_reviewed` back on or clearing its reviewed mark. Baseline refused with
 # "That comment is hidden by the current diff or filters".
 from e2e import Scenario, scenario
