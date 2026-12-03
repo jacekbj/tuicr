@@ -17,7 +17,8 @@ def hunks(f: Path) -> int:
 def main(s: Scenario) -> None:
     tui = s.diff()
     tui.cursor_on("4 ▌ second line")
-    tui.keys("R").wait_for(r"✓ @@")
+    # README.md's only hunk: marking it reviews the file, which folds away
+    tui.keys("R").wait_for("Hunk marked reviewed").wait_gone("4 ▌ second line")
     tui.save()
     files = s.session_files()
     assert files, "no saved session file"
@@ -33,7 +34,7 @@ def main(s: Scenario) -> None:
     os.replace(tmp, f)
     # the running TUI polls the session file (review_watch_interval_ms = 1000) and unfolds the merged hunk
     with because("the TUI never merged the external edit (the hunk is still marked on screen)"):
-        tui.wait_gone(r"✓ @@").wait_for("4 ▌ second line")
+        tui.wait_for("4 ▌ second line")
     tui.wait_gone("Saved to")  # the first save's message expires, so the next one is this save's
     tui.save()
     print(f"hunk marks after external clear + :w: {hunks(f)}")

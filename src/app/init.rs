@@ -649,6 +649,7 @@ impl App {
             current_pr_head: None,
             pr_info: None,
             pr_info_rows_cache: std::cell::RefCell::new(None),
+            hunk_keys_cache: std::cell::RefCell::default(),
             show_pr_checks: false,
             show_pr_comments: true,
             should_quit: false,

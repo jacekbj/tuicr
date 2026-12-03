@@ -1365,10 +1365,9 @@ mod tests {
                 assert!(!app.is_single_file_view);
                 assert_eq!(app.session.is_file_scope_reviewed(&path), file_reviewed);
                 assert!(app.session.is_hunk_reviewed(&path, &hunk_key));
-                assert_eq!(
-                    app.revealed_reviewed_file.as_ref(),
-                    file_reviewed.then_some(&path)
-                );
+                // The file's only hunk is marked, so it reads reviewed and
+                // is revealed for the jump either way
+                assert_eq!(app.revealed_reviewed_file.as_ref(), Some(&path));
                 assert!(app.line_annotations.iter().any(|annotation| matches!(
                     annotation,
                     AnnotatedLine::FileHeader { file_idx: 0 }

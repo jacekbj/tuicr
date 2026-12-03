@@ -210,7 +210,7 @@ pub fn render_help(frame: &mut Frame, app: &mut App) {
                 "  [/]       ",
                 Style::default().add_modifier(Modifier::BOLD),
             ),
-            Span::raw("Jump to prev/next hunk"),
+            Span::raw("Jump to prev/next unreviewed hunk"),
         ]),
         Line::from(vec![
             Span::styled(
@@ -324,7 +324,7 @@ pub fn render_help(frame: &mut Frame, app: &mut App) {
         )),
         Line::from(""),
         Line::from(Span::raw(
-            "  One file at a time. }/{ switch files, ]/[ walk across hunks. Default in `--all-files`.",
+            "  One file at a time. }/{ switch files, ]/[ walk across unreviewed hunks. Default in `--all-files`.",
         )),
         Line::from(Span::raw(single_file_edge_help(
             app.supports_keyboard_enhancement,
@@ -972,6 +972,13 @@ pub fn render_help(frame: &mut Frame, app: &mut App) {
                 Style::default().add_modifier(Modifier::BOLD),
             ),
             Span::raw(format!("Toggle single-file view (alias `:f`, {leader}f)")),
+        ]),
+        Line::from(vec![
+            Span::styled(
+                "  :next-hunk",
+                Style::default().add_modifier(Modifier::BOLD),
+            ),
+            Span::raw(" Next hunk shown, R-marked or not (also :prev-hunk)"),
         ]),
         Line::from(vec![
             Span::styled(

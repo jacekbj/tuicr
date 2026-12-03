@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # `:set noreviewed` hides files marked reviewed (tree, diff); `r` then moves on to the next file; the tree title keeps
-# counting them; a file whose hunk is only `R`-marked stays; `:set reviewed` brings them back.
+# counting them; a file with every hunk `R`-marked hides as well; `:set reviewed` brings them back.
 from e2e import Scenario, because, scenario
 
 
@@ -20,12 +20,14 @@ def main(s: Scenario) -> None:
     tui.wait_gone(r"M data\.bin").expect(r"D gone\.txt")
     with because("`r` under :set noreviewed did not move on to the next file"):
         tui.wait_for(r"┌ gone\.txt ─")
-    # a hunk-level `R` mark alone does not hide its file
+    # `R` on gone.txt's only hunk reviews the file, so it hides like one marked with `r`
     tui.cursor_on("delete me")  # onto a deleted line, inside gone.txt's only hunk
-    tui.keys("R").wait_for("Hunk marked reviewed")
-    tui.check(r"D gone\.txt", "an R-marked hunk hid its file").check("Files · 2/8", "R counted as a file review")
+    tui.keys("R").wait_for("Files · 3/8")
+    with because("a file with every hunk marked with `R` must hide under :set noreviewed"):
+        tui.wait_gone(r"D gone\.txt")
     tui.save()
     gone = s.session()["files"]["gone.txt"]
+    # the saved file flag counts `r` alone
     assert gone["reviewed_hunks"] and not gone["reviewed"], f"R did not mark only the hunk of gone.txt: {gone}"
     tui.keys(":reviewed", "Enter")  # bare :reviewed toggles back to showing
     tui.wait_for(r"▣ M README\.md").reject("reviewed hidden")

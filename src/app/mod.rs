@@ -1231,6 +1231,10 @@ pub(crate) struct PendingPrefix {
     pub(crate) leader: bool,
 }
 
+/// A file's cached hunk review keys with the fingerprint of the hunks they
+/// were computed from (see `App::hunk_review_keys_of`).
+pub(crate) type HunkKeysEntry = (u64, Arc<[String]>);
+
 pub struct App {
     pub theme: Theme,
     pub vcs: Box<dyn VcsBackend>,
@@ -1481,6 +1485,10 @@ pub struct App {
     /// changes (see `ui::pr_info_panel::pr_info_display_lines`).
     pub(crate) pr_info_rows_cache:
         std::cell::RefCell<Option<crate::ui::pr_info_panel::PrInfoRowsCache>>,
+    /// Hunk review keys per file path, with the fingerprint of the hunks they
+    /// were computed from (see `App::hunk_review_keys_of`). Keys hash every
+    /// line, and the reviewed predicates run several times per file a frame.
+    pub(crate) hunk_keys_cache: std::cell::RefCell<HashMap<PathBuf, HunkKeysEntry>>,
     /// Whether pull-request CI checks are fetched and rendered. Defaults to
     /// false; configured before the first direct PR load.
     pub show_pr_checks: bool,

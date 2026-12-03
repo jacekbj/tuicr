@@ -36,7 +36,8 @@ def main(s: Scenario) -> None:
     tui.wait_for(r"✓ @@ -97,7 \+97,7 @@").wait_gone("row hundred CHANGED")
     tui.expect("row ten CHANGED").expect("row ninety CHANGED").reject(r"✓ @@ -7,7|✓ @@ -187,7")
     # toggle it off again: lines are back, and a saved session forgets the mark
-    tui.keys("]", "]").wait_for(r"▶ +✓ @@ -97,7 \+97,7 @@")
+    # `]` skips reviewed hunks, so step hunk by hunk with :next-hunk
+    tui.cmd("next-hunk").cmd("next-hunk").wait_for(r"▶ +✓ @@ -97,7 \+97,7 @@")
     tui.keys("R").wait_for("row hundred CHANGED").wait_gone("✓ @@")
     tui.save()
     fr = s.session()["files"]["many.txt"]

@@ -355,20 +355,36 @@ impl App {
     }
 
     pub fn toggle_reviewed_for_file_idx(&mut self, file_idx: usize, adjust_cursor: bool) {
-        let Some((path, review_key)) = self
-            .diff_files
-            .get(file_idx)
-            .map(|file| (file.display_path().clone(), self.file_review_key(file)))
-        else {
+        let Some(file) = self.diff_files.get(file_idx) else {
             return;
         };
+        let path = file.display_path().clone();
+        let review_key = self.file_review_key(file);
+        // A file reads reviewed through its own mark or through every hunk
+        // being marked with `R`. Reopening it has to clear whichever holds it,
+        // or the row would stay checked; the hunk marks of a partly marked
+        // file are kept.
+        let hunk_marks_to_clear = self
+            .session
+            .files
+            .get(&path)
+            .filter(|review| self.all_hunks_marked(review, file))
+            .map(|_| self.hunk_review_keys_of(file));
+        let reads_reviewed = self.is_file_reviewed(file);
 
         self.revealed_reviewed_file = None;
         // Marking a file reviewed (or unreviewed) restates how it should look,
         // so a `Space` override from before must not keep it open or shut.
         self.collapse_override.remove(&path);
         if let Some(review) = self.session.get_file_mut(&path) {
-            review.toggle_reviewed_for(review_key);
+            if reads_reviewed {
+                review.reviewed_diffs.remove(&review_key);
+                for key in hunk_marks_to_clear.iter().flat_map(|keys| keys.iter()) {
+                    review.reviewed_hunks.remove(key);
+                }
+            } else {
+                review.reviewed_diffs.insert(review_key);
+            }
             self.dirty = true;
 
             // Update current_file_idx before rebuilding annotations:
@@ -438,8 +454,29 @@ impl App {
 
     fn hunk_review_target(&self, file_idx: usize, hunk_idx: usize) -> Option<(PathBuf, String)> {
         let file = self.diff_files.get(file_idx)?;
-        let key = file.hunk_review_key(hunk_idx)?;
+        let key = self.hunk_review_keys_of(file).get(hunk_idx)?.clone();
         Some((file.display_path().clone(), key))
+    }
+
+    /// [`DiffFile::hunk_review_keys`], cached per path in `hunk_keys_cache`.
+    ///
+    /// Computing the keys hashes every line of the file, and the reviewed
+    /// predicates ask for them several times per file each frame. An entry
+    /// is reused only while the file's hunks have the fingerprint they had
+    /// when it was made, so a reloaded or rebuilt diff misses the cache.
+    pub(in crate::app) fn hunk_review_keys_of(&self, file: &DiffFile) -> Arc<[String]> {
+        let fingerprint = hunk_keys_fingerprint(file);
+        let path = file.display_path();
+        if let Some((cached, keys)) = self.hunk_keys_cache.borrow().get(path)
+            && *cached == fingerprint
+        {
+            return Arc::clone(keys);
+        }
+        let keys: Arc<[String]> = file.hunk_review_keys().into();
+        self.hunk_keys_cache
+            .borrow_mut()
+            .insert(path.clone(), (fingerprint, Arc::clone(&keys)));
+        keys
     }
 
     pub(in crate::app) fn hunk_header_line(
@@ -488,11 +525,37 @@ impl App {
         hasher.finish()
     }
 
-    /// The single on-screen predicate for a file-level reviewed mark: whether
-    /// the diff of `file` that the current view shows was marked reviewed.
+    /// The single on-screen predicate for a file reading as reviewed: the diff
+    /// of `file` that the current view shows was marked reviewed with `r`, or
+    /// every one of its hunks is marked with `R`.
+    ///
+    /// Only the screen reads hunk marks this way. The session's scope answer
+    /// ([`FileReview::is_scope_reviewed`]: the sessions list, the exit summary
+    /// and the persisted `reviewed` flag) still counts `r` alone.
     pub fn is_file_reviewed(&self, file: &DiffFile) -> bool {
         self.session
-            .is_file_reviewed_for(file.display_path(), self.file_review_key(file))
+            .files
+            .get(file.display_path())
+            .is_some_and(|review| {
+                review.is_reviewed_for(self.file_review_key(file))
+                    || self.all_hunks_marked(review, file)
+            })
+    }
+
+    /// Whether `file` has hunks and every one of them is marked with `R`.
+    ///
+    /// Hunk keys are distinct within a file, so a file with fewer marks than
+    /// hunks cannot have them all marked: that check comes first and spares
+    /// the key lookup, the common case for a file with no or a few marks.
+    /// Marks left over from other views (kept for narrowed selections) only
+    /// get a file past that check, never through the key comparison.
+    fn all_hunks_marked(&self, review: &FileReview, file: &DiffFile) -> bool {
+        !file.hunks.is_empty()
+            && review.reviewed_hunks.len() >= file.hunks.len()
+            && self
+                .hunk_review_keys_of(file)
+                .iter()
+                .all(|key| review.reviewed_hunks.contains(key))
     }
 
     /// [`Self::is_file_reviewed`] by index into `diff_files`.
@@ -713,14 +776,44 @@ impl App {
             return;
         };
 
+        // A file already reviewed with `r` can show its hunks (single-file
+        // view, `Space`, a summary jump); marking one of them changes nothing
+        // about the file, so only a change to reviewed moves the view.
+        let was_file_reviewed = self.is_file_idx_reviewed(file_idx);
         let Some(review) = self.session.get_file_mut(&path) else {
             return;
         };
 
         let reviewed = review.toggle_hunk_reviewed(key);
         self.dirty = true;
+        // Marking the last open hunk makes the file read reviewed, so it now
+        // collapses or hides the way `r` would make it: a `Space` override
+        // from before must not keep it open, as with `r`.
+        let file_reviewed = reviewed && !was_file_reviewed && self.is_file_idx_reviewed(file_idx);
+        if file_reviewed {
+            self.revealed_reviewed_file = None;
+            self.collapse_override.remove(&path);
+        }
         self.rebuild_annotations();
         self.diff_state.current_file_idx = file_idx;
+
+        if file_reviewed {
+            self.set_message("Hunk marked reviewed \u{00b7} file reviewed");
+            // Land where `r` lands: the next file still queued when reviewed
+            // files are hidden, the file's own header otherwise, since its
+            // hunks are gone from a collapsed file.
+            if !self.file_idx_passes_filter(file_idx) {
+                self.advance_past_hidden_file(file_idx);
+                return;
+            }
+            if let Some(tree_idx) = self.file_idx_to_tree_idx(file_idx) {
+                self.file_list_state.select(tree_idx);
+            }
+            self.diff_state.cursor_line = self.calculate_file_scroll_offset(file_idx);
+            self.ensure_cursor_visible();
+            return;
+        }
+
         if let Some(tree_idx) = self.file_idx_to_tree_idx(file_idx) {
             self.file_list_state.select(tree_idx);
         }
@@ -883,4 +976,28 @@ impl App {
     pub fn toggle_minimal_ui(&mut self) {
         self.set_minimal_ui(!self.minimal_ui);
     }
+}
+
+/// Identifies the hunks a cached set of review keys was computed from: the
+/// diff's content hash with the address and shape of every hunk. A diff that
+/// is reloaded or rebuilt gets new vectors, so it never reuses stale keys;
+/// `content_hash` alone would not do, as some diffs leave it at zero.
+fn hunk_keys_fingerprint(file: &DiffFile) -> u64 {
+    let mut hasher = crate::hash::Fnv1aHasher::new();
+    hasher.write(&file.content_hash.to_le_bytes());
+    hasher.write(&(file.hunks.as_ptr() as usize).to_le_bytes());
+    hasher.write(&file.hunks.len().to_le_bytes());
+    for hunk in &file.hunks {
+        hasher.write(&(hunk.lines.as_ptr() as usize).to_le_bytes());
+        hasher.write(&hunk.lines.len().to_le_bytes());
+        for bound in [
+            hunk.old_start,
+            hunk.old_count,
+            hunk.new_start,
+            hunk.new_count,
+        ] {
+            hasher.write(&bound.to_le_bytes());
+        }
+    }
+    hasher.finish()
 }

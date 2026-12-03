@@ -521,7 +521,8 @@ fn should_report_when_no_comments_exist() {
 
 #[test]
 fn should_toggle_hunk_reviewed_from_header() {
-    let file = make_file_with_hunks("test.rs", vec![make_hunk(1, 3)]);
+    // Two hunks: marking the only one would review the whole file
+    let file = make_file_with_hunks("test.rs", vec![make_hunk(1, 3), make_hunk(20, 3)]);
     let mut app = build_app_with_files(vec![file], 20);
     let path = app.diff_files[0].display_path().clone();
     let key = app.diff_files[0].hunk_review_key(0).unwrap();
@@ -629,7 +630,9 @@ fn should_fold_reviewed_hunk_body() {
 
 #[test]
 fn should_keep_file_and_hunk_reviewed_state_independent() {
-    let file = make_file_with_hunks("test.rs", vec![make_hunk(1, 3)]);
+    // Two hunks: with the only one marked the file would already read
+    // reviewed, and `r` would reopen it
+    let file = make_file_with_hunks("test.rs", vec![make_hunk(1, 3), make_hunk(20, 3)]);
     let mut app = build_app_with_files(vec![file], 20);
     let path = app.diff_files[0].display_path().clone();
     let key = app.diff_files[0].hunk_review_key(0).unwrap();

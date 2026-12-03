@@ -32,6 +32,10 @@ pub enum Action {
     PrevFile,
     NextHunk,
     PrevHunk,
+    /// Next hunk not marked reviewed (`]`), skipping reviewed files.
+    NextUnreviewedHunk,
+    /// Previous hunk not marked reviewed (`[`), skipping reviewed files.
+    PrevUnreviewedHunk,
     NextComment,
     PrevComment,
     PendingZCommand,
@@ -394,8 +398,10 @@ pub const ACTIONS: &[ActionSpec] = &[
     spec(A::GoToOldLine, "go-to-old-line", Pass, "Go to old-side line {N}"),
     spec(A::NextFile, "next-file", Repeat, "Next file"),
     spec(A::PrevFile, "prev-file", Repeat, "Previous file"),
-    spec(A::NextHunk, "next-hunk", Repeat, "Next hunk"),
-    spec(A::PrevHunk, "prev-hunk", Repeat, "Previous hunk"),
+    spec(A::NextHunk, "next-hunk", Repeat, "Next hunk shown, marked reviewed or not").cmd(&["next-hunk"]),
+    spec(A::PrevHunk, "prev-hunk", Repeat, "Previous hunk shown, marked reviewed or not").cmd(&["prev-hunk"]),
+    spec(A::NextUnreviewedHunk, "next-unreviewed-hunk", Repeat, "Next hunk not yet reviewed"),
+    spec(A::PrevUnreviewedHunk, "prev-unreviewed-hunk", Repeat, "Previous hunk not yet reviewed"),
     spec(A::NextComment, "next-comment", Ignore, "Next comment"),
     spec(A::PrevComment, "prev-comment", Ignore, "Previous comment"),
     spec(A::CycleCommitNext, "next-commit", Ignore, "Show next commit"),
@@ -627,6 +633,9 @@ mod tests {
             Action::from_command("reviewed"),
             Some(Action::ToggleShowReviewed)
         );
+        // `[` / `]` skip reviewed hunks, so plain hunk steps are commands
+        assert_eq!(Action::from_command("next-hunk"), Some(Action::NextHunk));
+        assert_eq!(Action::from_command("prev-hunk"), Some(Action::PrevHunk));
         assert_eq!(Action::from_command("nope"), None);
     }
 

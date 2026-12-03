@@ -1050,24 +1050,73 @@ impl App {
             .collect()
     }
 
-    pub fn next_hunk(&mut self) {
-        // Hunk navigation is a deliberate move, not a continuation of a
-        // boundary walk. Clear any in-flight cursor-walk arming.
+    /// Render-line indices of the visible hunk headers still to review: hunks
+    /// not marked with `R`, in files not reading reviewed. A marked hunk keeps
+    /// its header row when collapsed, and single-file view draws a reviewed
+    /// file's hunks too, so both have to be filtered out here.
+    pub(in crate::app) fn unreviewed_hunk_positions(&self) -> Vec<usize> {
+        // Hunk keys hash every hunk of a file, so work them out once per file.
+        let mut open_by_file: HashMap<usize, Vec<bool>> = HashMap::new();
+        self.line_annotations
+            .iter()
+            .enumerate()
+            .filter_map(|(row, line)| {
+                let AnnotatedLine::HunkHeader { file_idx, hunk_idx } = line else {
+                    return None;
+                };
+                let open = open_by_file
+                    .entry(*file_idx)
+                    .or_insert_with(|| self.unreviewed_hunk_flags(*file_idx));
+                open.get(*hunk_idx).copied().unwrap_or(false).then_some(row)
+            })
+            .collect()
+    }
+
+    /// Per hunk of `file_idx`, whether it is still to review.
+    fn unreviewed_hunk_flags(&self, file_idx: usize) -> Vec<bool> {
+        let Some(file) = self.diff_files.get(file_idx) else {
+            return Vec::new();
+        };
+        if self.is_file_reviewed(file) {
+            return vec![false; file.hunks.len()];
+        }
+        match self.session.files.get(file.display_path()) {
+            Some(review) if !review.reviewed_hunks.is_empty() => self
+                .hunk_review_keys_of(file)
+                .iter()
+                .map(|key| !review.reviewed_hunks.contains(key))
+                .collect(),
+            _ => vec![true; file.hunks.len()],
+        }
+    }
+
+    /// Hunk navigation is a deliberate move, not a continuation of a
+    /// boundary walk: clear any in-flight cursor-walk arming.
+    fn disarm_cursor_walk(&mut self) {
         self.primed_walk_next = false;
         self.primed_walk_prev = false;
         self.down_released_since_arm = false;
         self.up_released_since_arm = false;
+    }
+
+    fn land_on_hunk_header(&mut self, row: usize) {
+        self.diff_state.cursor_line = row;
+        self.align_after_jump();
+        self.update_current_file_from_cursor();
+    }
+
+    /// `:next-hunk`: the next hunk, reviewed or not.
+    pub fn next_hunk(&mut self) {
+        self.disarm_cursor_walk();
         for pos in self.hunk_positions() {
             if pos > self.diff_state.cursor_line {
-                self.diff_state.cursor_line = pos;
-                self.align_after_jump();
-                self.update_current_file_from_cursor();
+                self.land_on_hunk_header(pos);
                 return;
             }
         }
         // No further hunks in the current frame. Single-file view crosses
-        // into the next file's first hunk so `]` can step the codebase
-        // hunk-by-hunk without breaking on file boundaries.
+        // into the next file's first hunk so the hunk keys can step the
+        // codebase hunk-by-hunk without breaking on file boundaries.
         if self.is_single_file_view {
             // Step over files hidden by a file-tree filter: they render
             // nothing, so landing on one would show an empty pane.
@@ -1076,31 +1125,25 @@ impl App {
             if let Some(next_idx) = next_idx {
                 self.jump_to_file(next_idx);
                 if let Some(&first) = self.hunk_positions().first() {
-                    self.diff_state.cursor_line = first;
-                    self.align_after_jump();
-                    self.update_current_file_from_cursor();
+                    self.land_on_hunk_header(first);
                 }
             }
         }
     }
 
+    /// `:prev-hunk`: the previous hunk, reviewed or not.
     pub fn prev_hunk(&mut self) {
-        self.primed_walk_next = false;
-        self.primed_walk_prev = false;
-        self.down_released_since_arm = false;
-        self.up_released_since_arm = false;
+        self.disarm_cursor_walk();
         let positions = self.hunk_positions();
         for &pos in positions.iter().rev() {
             if pos < self.diff_state.cursor_line {
-                self.diff_state.cursor_line = pos;
-                self.align_after_jump();
-                self.update_current_file_from_cursor();
+                self.land_on_hunk_header(pos);
                 return;
             }
         }
         // Symmetric to next_hunk: in single-file view, fall through to the
-        // previous file's last hunk so `[` keeps stepping backward across
-        // files.
+        // previous file's last hunk so the hunk keys keep stepping backward
+        // across files.
         if self.is_single_file_view
             && let Some(prev_idx) = (0..self.diff_state.current_file_idx)
                 .rev()
@@ -1108,15 +1151,91 @@ impl App {
         {
             self.jump_to_file(prev_idx);
             if let Some(&last) = self.hunk_positions().last() {
-                self.diff_state.cursor_line = last;
-                self.align_after_jump();
-                self.update_current_file_from_cursor();
+                self.land_on_hunk_header(last);
                 return;
             }
         }
-        self.diff_state.cursor_line = 0;
-        self.align_after_jump();
-        self.update_current_file_from_cursor();
+        self.land_on_hunk_header(0);
+    }
+
+    /// Whether a file the continuous view collapses (generated, or shut with
+    /// `Space`) still has a hunk to review. `[` / `]` step over collapsed
+    /// files, so the end-of-hunks message must not claim nothing is left.
+    fn collapsed_files_hold_unreviewed_hunks(&self, mut file_idxs: std::ops::Range<usize>) -> bool {
+        !self.is_single_file_view
+            && file_idxs
+                .any(|idx| self.should_collapse_file(idx) && self.file_idx_has_unreviewed_hunk(idx))
+    }
+
+    /// Whether a file shown on its own would offer a hunk still to review.
+    fn file_idx_has_unreviewed_hunk(&self, file_idx: usize) -> bool {
+        self.file_idx_passes_filter(file_idx)
+            && self.unreviewed_hunk_flags(file_idx).contains(&true)
+    }
+
+    /// `]`: the next hunk still to review, skipping hunks marked with `R` and
+    /// files reading reviewed. Single-file view crosses into the next file
+    /// that has one. With none left below, the cursor stays put.
+    pub fn next_unreviewed_hunk(&mut self) {
+        self.disarm_cursor_walk();
+        if let Some(pos) = self
+            .unreviewed_hunk_positions()
+            .into_iter()
+            .find(|&pos| pos > self.diff_state.cursor_line)
+        {
+            self.land_on_hunk_header(pos);
+            return;
+        }
+        if self.is_single_file_view
+            && let Some(next_idx) = ((self.diff_state.current_file_idx + 1)..self.diff_files.len())
+                .find(|&idx| self.file_idx_has_unreviewed_hunk(idx))
+        {
+            self.jump_to_file(next_idx);
+            if let Some(&first) = self.unreviewed_hunk_positions().first() {
+                self.land_on_hunk_header(first);
+            }
+            return;
+        }
+        let below = (self.diff_state.current_file_idx + 1)..self.diff_files.len();
+        self.set_message(if self.collapsed_files_hold_unreviewed_hunks(below) {
+            "Unreviewed hunks below are in collapsed files"
+        } else {
+            "No unreviewed hunks below"
+        });
+    }
+
+    /// `[`: the previous hunk still to review, mirroring
+    /// [`Self::next_unreviewed_hunk`]. With none left above, the cursor goes
+    /// to the top, as `:prev-hunk` does.
+    pub fn prev_unreviewed_hunk(&mut self) {
+        self.disarm_cursor_walk();
+        if let Some(pos) = self
+            .unreviewed_hunk_positions()
+            .into_iter()
+            .rev()
+            .find(|&pos| pos < self.diff_state.cursor_line)
+        {
+            self.land_on_hunk_header(pos);
+            return;
+        }
+        if self.is_single_file_view
+            && let Some(prev_idx) = (0..self.diff_state.current_file_idx)
+                .rev()
+                .find(|&idx| self.file_idx_has_unreviewed_hunk(idx))
+        {
+            self.jump_to_file(prev_idx);
+            if let Some(&last) = self.unreviewed_hunk_positions().last() {
+                self.land_on_hunk_header(last);
+            }
+            return;
+        }
+        let above = 0..self.diff_state.current_file_idx;
+        self.set_message(if self.collapsed_files_hold_unreviewed_hunks(above) {
+            "Unreviewed hunks above are in collapsed files"
+        } else {
+            "No unreviewed hunks above"
+        });
+        self.land_on_hunk_header(0);
     }
 
     pub(in crate::app) fn calculate_file_scroll_offset(&self, file_idx: usize) -> usize {

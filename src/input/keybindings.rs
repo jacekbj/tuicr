@@ -89,8 +89,8 @@ fn map_normal_mode_with_q_quits(key: KeyEvent, leader_key: char, q_quits: bool) 
         // File navigation (use _ for modifiers since shift is implicit in the character)
         (KeyCode::Char('}'), _) => Action::NextFile,
         (KeyCode::Char('{'), _) => Action::PrevFile,
-        (KeyCode::Char(']'), _) => Action::NextHunk,
-        (KeyCode::Char('['), _) => Action::PrevHunk,
+        (KeyCode::Char(']'), _) => Action::NextUnreviewedHunk,
+        (KeyCode::Char('['), _) => Action::PrevUnreviewedHunk,
         (KeyCode::Char('m'), KeyModifiers::NONE) => Action::NextComment,
         (KeyCode::Char('M'), _) => Action::PrevComment,
         (KeyCode::Char(')'), _) => Action::CycleCommitNext,

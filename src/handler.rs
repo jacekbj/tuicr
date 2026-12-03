@@ -2232,6 +2232,8 @@ fn handle_shared_normal_action(app: &mut App, action: Action) {
         Action::PrevFile => app.prev_file(),
         Action::NextHunk => app.next_hunk(),
         Action::PrevHunk => app.prev_hunk(),
+        Action::NextUnreviewedHunk => app.next_unreviewed_hunk(),
+        Action::PrevUnreviewedHunk => app.prev_unreviewed_hunk(),
         Action::NextComment => app.next_comment(),
         Action::PrevComment => app.prev_comment(),
         Action::ToggleReviewed => app.toggle_reviewed(),

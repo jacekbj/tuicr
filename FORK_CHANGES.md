@@ -7,6 +7,53 @@ don't conflict with it.
 
 Each entry says what changed, how to use it, and where it landed.
 
+## 2026-12-03: `[` / `]` jump to hunks still to review
+
+Not merged yet (branch `feat/unreviewed-hunk-nav`).
+
+- Upstream's `[` / `]` stop on every hunk, including those already marked with
+  `R` and those in reviewed files.
+- `[` / `]` now skip hunks marked with `R` and files that read reviewed. In
+  single-file view they cross into the next or previous file that has a hunk
+  left to review. With nothing left below, `]` stays put and says so; with
+  nothing above, `[` goes to the top, as before. Collapsed files (generated,
+  or shut with `Space`) are passed over as before, and the message says when
+  the hunks left are in them.
+- Plain hunk-by-hunk stepping is still there as `:next-hunk` / `:prev-hunk`
+  (the `next-hunk` / `prev-hunk` actions), stopping on every hunk shown. The new actions are
+  `next-unreviewed-hunk` / `prev-unreviewed-hunk`. Counts work as before
+  (`3]`).
+- Docs: `docs/KEYBINDINGS.md`, `docs/INTERNALS.md`, the `?` help. Tests: e2e
+  `diff/hunk_jumps_skip_reviewed_hunks` (new) and `review/hunk_mark_save_resume`
+  (steps with `:next-hunk` to reach a marked hunk); unit tests in
+  `src/app/tests/hunk_marks_tests.rs`.
+
+## 2026-12-03: A file with every hunk marked reads reviewed
+
+Not merged yet (branch `feat/unreviewed-hunk-nav`).
+
+- Upstream kept a file unchecked in the tree, expanded and uncounted in
+  `Files · x/N` however many of its hunks were marked with `R`; only `r`
+  reviewed a file.
+- Marking a file's last open hunk with `R` now reviews the file: it is checked
+  in the tree, counts in the files fraction, collapses, hides under
+  `:set noreviewed`, and `:stage` stages it. The cursor lands where `r` would
+  put it. Marking a hunk of a file already marked with `r` leaves the view as
+  it is.
+- `r` on such a file reopens it and drops its hunk marks. `r` on a file marked
+  with `r` and only partly `R`-marked keeps the hunk marks it had.
+- Only the screen reads it this way: the sessions list, the exit summary and
+  the persisted `reviewed` flag still count `r` alone.
+- Hunk review keys are now cached per file, so the reviewed checks the tree
+  and the renderers make every frame no longer rehash the file's lines.
+- Docs: `docs/KEYBINDINGS.md` (review progress, hiding reviewed files),
+  `docs/INTERNALS.md`. Tests: e2e `tree/all_hunks_marked_reads_reviewed`
+  (new); `review/reviewed_marks_and_progress`,
+  `review/external_session_edit_merged` and `tree/reviewed_files_hidden_burn_down`
+  updated, since `R` on a fixture file's only hunk now reviews the file; unit
+  tests in `src/app/tests/hunk_marks_tests.rs`, and updated unit tests that
+  relied on a single marked hunk leaving its file unreviewed.
+
 ## 2026-12-03: File reviewed marks cover only the diff on screen
 
 Not merged yet (branch `fix/per-view-file-reviewed`).

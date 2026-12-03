@@ -20,7 +20,7 @@ Full reference. Press `?` inside tuicr for an in-app version of this list.
 | `{N}{motion}` | Vim-style count prefix — repeats `j` / `k` / `h` / `l` / `{` / `}` / `[` / `]` `N` times |
 | `{` / `}` | Jump to previous / next file |
 | `<leader>p` | Open the file picker (see below) |
-| `[` / `]` | Jump to previous / next hunk |
+| `[` / `]` | Jump to previous / next hunk still to review, skipping hunks marked with `R` and reviewed files (`:prev-hunk` / `:next-hunk` stop on every hunk shown, marked or not) |
 | `m` / `M` | Jump to next / previous comment |
 | `/` | Search within diff (case-insensitive regex); matches on diff content are highlighted and the status bar shows the `[current/total]` position (headers, comments, and PR info are searchable but not highlighted) |
 | `n` / `N` | Next / previous search match (wraps around) |
@@ -103,10 +103,13 @@ edits the comment at the cursor and `/` still searches the diff.
 
 ### Review progress
 
-The tree title reports progress three ways: files marked reviewed with `r`, and
-the share of hunks and of changed lines reviewed (`Files · 3/12 · 41% hunks ·
-37% lines`). A hunk counts when its file is reviewed or the hunk itself is marked
-with `R`; lines are the added and removed lines of those hunks, context left out.
+The tree title reports progress three ways: files reviewed, and the share of
+hunks and of changed lines reviewed (`Files · 3/12 · 41% hunks · 37% lines`). A
+file is reviewed when it is marked with `r` or every one of its hunks is marked
+with `R`; it is then checked in the tree and collapsed like any reviewed file,
+and `r` on it reopens it, dropping those hunk marks. A hunk counts when its file
+is reviewed or the hunk itself is marked with `R`; lines are the added and
+removed lines of those hunks, context left out.
 Percentages round down, so `100%` means nothing is left. The tree widens to fit
 the title within its usual cap; when it cannot, the title shortens to
 `Files · 3/12 · 41%h · 37%l`, then to `Files · 3/12`. A diff with no hunks (only
@@ -144,8 +147,9 @@ the diff still left to review.
 Two things stay deliberately unaffected. The tree title keeps counting reviewed
 files in its `reviewed/total` fraction, since scoping it to the visible rows would
 collapse it to `0/n` exactly when progress matters most; the bottom border carries
-a `reviewed hidden` cue instead. And a file whose hunks are individually marked
-with `R` is not hidden — only the file-level `r` flag counts.
+a `reviewed hidden` cue instead. And a file with only some of its hunks marked
+with `R` is not hidden: a file hides once it is marked with `r` or every one of
+its hunks is marked with `R`.
 
 While hiding, `r` becomes a burn-down loop: marking the file you are reading moves
 you to the next unreviewed file, wrapping at the end. A hidden file cannot be
@@ -193,7 +197,7 @@ Remote rows the reviewer has not seen yet end in `new` ([GITHUB.md](GITHUB.md#ne
 | Key | Action |
 |-----|--------|
 | `r` | Toggle file reviewed (on the PR description: mark it reviewed and collapse it to one row) |
-| `R` | Toggle hunk reviewed |
+| `R` | Toggle hunk reviewed (marking a file's last open hunk reviews the file) |
 | `s` | Mark the remote comment at the cursor seen, or new again (PR mode; [GITHUB.md](GITHUB.md#new-and-seen-comments)) |
 | `Space` | Expand / collapse the file under the cursor, independent of reviewed/generated status (diff panel; no effect in single-file view) |
 | `c` | Add line comment (or file comment if not on a diff line) |
@@ -323,6 +327,7 @@ In command mode,
 | `:theme` | Open the runtime theme picker (live preview; `/` filters, `Enter` keeps it for the session, `Esc` reverts) |
 | `:theme <name>` | Apply `<name>` for this session directly, without opening the picker |
 | `:focus` (`:f`) | Toggle single-file view |
+| `:next-hunk` / `:prev-hunk` | Jump to the next / previous hunk shown, marked with `R` or not (`]` / `[` skip marked ones); like `]` / `[`, they pass over collapsed files |
 | `:stage` | Stage reviewed files (unstaged diffs only) |
 | `:vim` (`:set vim!`) / `:novim` (`:set novim`) / `:set vim` | Toggle / disable / enable vim modal editing in the comment box (overrides `comment_vim`) |
 | `:commits` (`:targets`) | Select commits to review |
