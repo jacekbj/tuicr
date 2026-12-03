@@ -223,9 +223,10 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> bool {
 
     let previous_mode = app.input_mode;
     // Switching the summary's scope replaces the list that queued `j`/`Enter`
-    // read, so the summary is drawn first, as when it opens.
-    let toggles_summary_scope =
-        previous_mode == InputMode::Summary && action == Action::SummaryToggleScope;
+    // read, so the summary is drawn first, as when it opens. Marking an entry
+    // seen can drop it from the New scope, so it does the same.
+    let toggles_summary_scope = previous_mode == InputMode::Summary
+        && matches!(action, Action::SummaryToggleScope | Action::ToggleSeen);
     dispatch_action(app, Invocation::new(action, count));
     if previous_mode != InputMode::Summary && app.input_mode == InputMode::Summary {
         // Summary identities are populated by rendering before queued input.
@@ -1131,6 +1132,7 @@ pub fn handle_summary_action(app: &mut App, action: Action) {
             }
         }
         Action::SummaryToggleScope => app.toggle_summary_scope(),
+        Action::ToggleSeen => app.toggle_seen_of_selected_summary_entry(),
         Action::ExitMode => app.exit_summary_mode(),
         Action::Quit => app.should_quit = true,
         _ => {}
@@ -2090,6 +2092,7 @@ pub fn handle_comment_navigator_action(app: &mut App, action: Action) {
         Action::SelectFile => {
             app.jump_to_selected_comment();
         }
+        Action::ToggleSeen => app.toggle_seen_of_selected_navigator_item(),
         _ => handle_shared_normal_action(app, action),
     }
 }
@@ -2233,6 +2236,8 @@ fn handle_shared_normal_action(app: &mut App, action: Action) {
         Action::PrevComment => app.prev_comment(),
         Action::ToggleReviewed => app.toggle_reviewed(),
         Action::ToggleHunkReviewed => app.toggle_hunk_reviewed(),
+        Action::ToggleSeen => app.toggle_seen_at_cursor(),
+        Action::MarkAllSeen => app.mark_all_remote_seen(),
         Action::ToggleFocus => {
             let has_selector = app.has_inline_commit_selector();
             let has_comments = app.has_comment_navigator_items();

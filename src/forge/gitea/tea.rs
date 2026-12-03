@@ -906,6 +906,7 @@ where
             ))?
             .into_iter()
             .map(|comment| PullRequestIssueComment {
+                id: None,
                 author: GiteaUser::login(comment.user),
                 body: comment.body,
                 url: comment.html_url,

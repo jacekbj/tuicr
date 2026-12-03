@@ -173,16 +173,19 @@ impl App {
         self.summary_state.scroll_offset = 0;
         self.summary_state.comment_ranges.clear();
         self.summary_state.targets.clear();
+        self.summary_state.seen_targets.clear();
         self.summary_state.comment_ids.clear();
         self.summary_state.selection_needs_scroll = true;
     }
 
-    /// Switch the summary between pending drafts and every comment. The
-    /// selection starts over at the first entry of the new list.
+    /// Cycle the summary through pending drafts, every comment and, in PR
+    /// mode, the remote comments not yet seen. The selection starts over at
+    /// the first entry of the new list.
     pub fn toggle_summary_scope(&mut self) {
         self.summary_state.scope = match self.summary_state.scope {
             SummaryScope::Pending => SummaryScope::All,
-            SummaryScope::All => SummaryScope::Pending,
+            SummaryScope::All if self.is_pr_mode() => SummaryScope::New,
+            SummaryScope::All | SummaryScope::New => SummaryScope::Pending,
         };
         self.summary_state.selected_comment = 0;
         self.summary_state.scroll_offset = 0;
@@ -193,6 +196,7 @@ impl App {
         self.input_mode = InputMode::Normal;
         self.summary_state.comment_ranges.clear();
         self.summary_state.targets.clear();
+        self.summary_state.seen_targets.clear();
         self.summary_state.comment_ids.clear();
         self.summary_state.selection_needs_scroll = false;
     }
@@ -202,16 +206,19 @@ impl App {
         comment_ranges: Vec<(usize, usize)>,
         targets: Vec<Option<SummaryCommentTarget>>,
         comment_ids: Vec<Option<String>>,
+        seen_targets: Vec<Option<SeenTarget>>,
         total_lines: usize,
         viewport_height: usize,
     ) {
         debug_assert_eq!(comment_ranges.len(), targets.len());
         debug_assert_eq!(comment_ranges.len(), comment_ids.len());
+        debug_assert_eq!(comment_ranges.len(), seen_targets.len());
         let layout_changed = self.summary_state.comment_ranges != comment_ranges
             || self.summary_state.viewport_height != viewport_height;
         self.summary_state.comment_ranges = comment_ranges;
         self.summary_state.targets = targets;
         self.summary_state.comment_ids = comment_ids;
+        self.summary_state.seen_targets = seen_targets;
         self.summary_state.total_lines = total_lines;
         self.summary_state.viewport_height = viewport_height;
 

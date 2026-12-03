@@ -157,6 +157,8 @@ enum GhStatusCheckRollupInput {
 #[serde(rename_all = "camelCase")]
 struct GhIssueComment {
     #[serde(default)]
+    id: Option<String>,
+    #[serde(default)]
     author: Option<GhAuthor>,
     #[serde(default)]
     body: String,
@@ -291,6 +293,7 @@ fn issue_comment_label(comment: GhIssueComment) -> Option<PullRequestIssueCommen
         return None;
     }
     Some(PullRequestIssueComment {
+        id: non_empty(comment.id),
         author: comment.author.and_then(|a| a.login),
         body: comment.body,
         url: non_empty(comment.url),
@@ -477,6 +480,7 @@ mod tests {
             {BASE_FIELDS},
             "comments": [
                 {{
+                    "id": "IC_kwDOabc",
                     "author": {{ "login": "dave" }},
                     "body": "Ship it",
                     "url": "https://github.com/owner/repo/pull/42#issuecomment-1",
@@ -498,6 +502,8 @@ mod tests {
         let info = parse_pull_request_info(&json, &repo()).unwrap();
         assert_eq!(info.issue_comments.len(), 1);
         assert_eq!(info.issue_comments[0].body, "Ship it");
+        // The id keys the comment's seen mark.
+        assert_eq!(info.issue_comments[0].id.as_deref(), Some("IC_kwDOabc"));
         assert_eq!(
             info.issue_comments[0].url.as_deref(),
             Some("https://github.com/owner/repo/pull/42#issuecomment-1")

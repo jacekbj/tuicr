@@ -7,7 +7,7 @@ from e2e import Scenario, scenario
 @scenario
 def main(s: Scenario) -> None:
     tui = s.pr_open()
-    tui.expect("remote open thread: please reword").expect(r"\[github @bob\]")
+    tui.expect("remote open thread: please reword").expect(r"\[github @bob new\]")  # not yet seen
     tui.reject("remote resolved thread", 1)
     tui.expect("Comments · 1/1")
     tui.cmd("comments all")

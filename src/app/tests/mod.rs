@@ -26,6 +26,7 @@ mod review_progress_tests;
 mod sbs_comment_side_tests;
 mod scroll_behavior_tests;
 mod scroll_tests;
+mod seen_tests;
 mod sessions_resume_tests;
 mod sessions_tab_delete_tests;
 mod single_file_view_tests;

@@ -431,6 +431,37 @@ impl App {
         })
     }
 
+    /// Three-way merge of the seen map, per comment id: take the other
+    /// session's mark (or its removal) where it changed since `base` and this
+    /// session did not change that id too.
+    fn merge_seen_remote_comments(
+        current: &mut ReviewSession,
+        base: &ReviewSession,
+        latest: &ReviewSession,
+    ) -> usize {
+        let mut changed = 0;
+        let ids: std::collections::BTreeSet<&String> = base
+            .seen_remote_comments
+            .keys()
+            .chain(latest.seen_remote_comments.keys())
+            .collect();
+        for id in ids {
+            let base_mark = base.seen_remote_comments.get(id);
+            let latest_mark = latest.seen_remote_comments.get(id);
+            if latest_mark == base_mark || current.seen_remote_comments.get(id) != base_mark {
+                continue;
+            }
+            match latest_mark {
+                Some(mark) => current
+                    .seen_remote_comments
+                    .insert(id.clone(), mark.clone()),
+                None => current.seen_remote_comments.remove(id),
+            };
+            changed += 1;
+        }
+        changed
+    }
+
     pub(in crate::app) fn merge_external_session_changes(
         current: &mut ReviewSession,
         base: &ReviewSession,
@@ -489,6 +520,8 @@ impl App {
             current.pr_description_reviewed = latest.pr_description_reviewed;
             changed += 1;
         }
+
+        changed += Self::merge_seen_remote_comments(current, base, latest);
 
         let base_comments = Self::collect_stored_comments(base);
         let current_comments = Self::collect_stored_comments(current);
@@ -880,12 +913,14 @@ impl App {
             .cloned()
             .collect();
 
-        // The description is PR metadata, not part of the head's diff, so its
-        // reviewed mark carries over to the new head unconditionally.
+        // The description and the remote comments are PR metadata, not part
+        // of the head's diff, so their reviewed and seen marks carry over to
+        // the new head unconditionally.
         ReviewSession {
             files,
             review_comments,
             pr_description_reviewed: previous.pr_description_reviewed,
+            seen_remote_comments: previous.seen_remote_comments.clone(),
             ..next
         }
     }

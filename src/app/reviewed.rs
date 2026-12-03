@@ -598,6 +598,25 @@ impl App {
         count
     }
 
+    /// Of the remote threads `collapsed_file_comment_count` counts, those
+    /// with comments the reviewer has not marked seen. A reviewed file stays
+    /// collapsed when one arrives; its header says so instead.
+    pub fn collapsed_file_new_thread_count(&self, file_idx: usize) -> usize {
+        if self.forge_review_threads.is_empty() || !self.should_collapse_file(file_idx) {
+            return 0;
+        }
+        let Some(file) = self.diff_files.get(file_idx) else {
+            return 0;
+        };
+        let path = file.display_path().to_string_lossy();
+        self.forge_review_threads
+            .iter()
+            .filter(|thread| thread.path == *path)
+            .filter(|thread| self.remote_thread_render_decision(thread).is_some())
+            .filter(|thread| self.remote_thread_is_new(thread))
+            .count()
+    }
+
     /// Show the body of a collapsed file without touching its reviewed mark
     /// or `Space` override, so a jump or a new comment lands on drawn rows.
     /// Returns whether anything changed; the caller rebuilds annotations.

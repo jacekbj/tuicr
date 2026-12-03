@@ -48,11 +48,15 @@ pub(super) fn file_header_prefix_text(app: &App, file_idx: usize, file: &DiffFil
     };
     // A collapsed body hides its comments and remote threads, so the header
     // is the only place left to say they exist.
-    let comment_mark = match app.collapsed_file_comment_count(file_idx) {
+    let mut comment_mark = match app.collapsed_file_comment_count(file_idx) {
         0 => String::new(),
         1 => " \u{00b7} 1 comment".to_string(),
         n => format!(" \u{00b7} {n} comments"),
     };
+    let new_threads = app.collapsed_file_new_thread_count(file_idx);
+    if new_threads > 0 {
+        comment_mark.push_str(&format!(" ({new_threads} new)"));
+    }
     if file.is_commit_message || app.is_pristine_mode {
         format!(
             "═══ {}{}{}{} ",
@@ -480,9 +484,13 @@ pub(super) fn render_remote_threads_outside_hunks(
         let Some(muted) = app.remote_thread_render_decision(thread) else {
             continue;
         };
-        for mut comment_line in
-            comment_panel::format_remote_thread_lines(&app.theme, thread, muted, app.forge_kind())
-        {
+        for mut comment_line in comment_panel::format_remote_thread_lines(
+            &app.theme,
+            thread,
+            muted,
+            app.forge_kind(),
+            |comment| app.remote_comment_is_new(comment),
+        ) {
             let indicator = cursor_indicator(*line_idx, current_line_idx);
             comment_line.spans.insert(
                 0,
@@ -1453,6 +1461,7 @@ pub(super) fn append_review_comments_section<'a>(
             &app.theme,
             summary,
             app.forge_kind(),
+            app.remote_summary_is_new(summary),
         );
         push_with_indicator(lines, line_idx, current_line_idx, &app.theme, rows);
     }
@@ -1510,8 +1519,13 @@ pub(super) fn append_review_comments_section<'a>(
         let Some(muted) = app.remote_thread_render_decision(thread) else {
             continue;
         };
-        let rows =
-            comment_panel::format_remote_thread_lines(&app.theme, thread, muted, app.forge_kind());
+        let rows = comment_panel::format_remote_thread_lines(
+            &app.theme,
+            thread,
+            muted,
+            app.forge_kind(),
+            |comment| app.remote_comment_is_new(comment),
+        );
         push_with_indicator(lines, line_idx, current_line_idx, &app.theme, rows);
     }
 

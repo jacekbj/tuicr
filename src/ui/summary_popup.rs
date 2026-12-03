@@ -8,7 +8,7 @@ use ratatui::{
     widgets::{Block, Borders, Paragraph},
 };
 
-use crate::app::{App, SummaryCommentTarget, SummaryScope};
+use crate::app::{App, SeenTarget, SummaryCommentTarget, SummaryScope};
 use crate::forge::remote_comments::{RemoteCommentSide, RemoteReviewSummary, RemoteReviewThread};
 use crate::forge::traits::PullRequestIssueComment;
 use crate::model::{Comment, LineSide};
@@ -35,6 +35,10 @@ struct SummaryEntry<'a> {
     target: Option<SummaryCommentTarget>,
     /// The id `dd` deletes by; `None` for a read-only entry.
     delete_id: Option<String>,
+    /// What `s` marks seen; `None` for a local comment.
+    seen: Option<SeenTarget>,
+    /// A remote entry with comments the reviewer has not marked seen.
+    new: bool,
 }
 
 struct SummaryRenderedLine {
@@ -63,6 +67,7 @@ struct SummaryContent {
     comment_ranges: Vec<(usize, usize)>,
     targets: Vec<Option<SummaryCommentTarget>>,
     comment_ids: Vec<Option<String>>,
+    seen_targets: Vec<Option<SeenTarget>>,
 }
 
 /// Render the summary view: every pending local draft, or with the All scope
@@ -78,8 +83,14 @@ pub fn render_summary(frame: &mut Frame, app: &mut App, area: Rect) {
         SummaryScope::Pending => format!(
             " Pending Comments ({count}) — a all, j/k select, dd delete, Enter to jump, Esc to return "
         ),
+        SummaryScope::All if app.is_pr_mode() => format!(
+            " All Comments ({count}) — a new, s seen, j/k select, dd delete, Enter to jump, Esc to return "
+        ),
         SummaryScope::All => format!(
             " All Comments ({count}) — a pending, j/k select, dd delete, Enter to jump, Esc to return "
+        ),
+        SummaryScope::New => format!(
+            " New Comments ({count}) — a pending, s seen, j/k select, Enter to jump, Esc to return "
         ),
     };
     let block = Block::default()
@@ -96,6 +107,7 @@ pub fn render_summary(frame: &mut Frame, app: &mut App, area: Rect) {
         comment_ranges,
         targets,
         comment_ids,
+        seen_targets,
     } = summary_lines(app, scope, &entries, inner.width as usize);
     drop(entries);
 
@@ -109,6 +121,7 @@ pub fn render_summary(frame: &mut Frame, app: &mut App, area: Rect) {
         comment_ranges,
         targets,
         comment_ids,
+        seen_targets,
         lines.len(),
         inner.height as usize,
     );
@@ -172,12 +185,22 @@ pub fn render_summary(frame: &mut Frame, app: &mut App, area: Rect) {
 /// its file or line is not in the diff, or the commit selection hides it.
 /// A file hidden by a filter or collapsed as reviewed still gets a target,
 /// because the jump reveals it.
+///
+/// The New scope is All narrowed to the remote entries the reviewer has not
+/// marked seen.
 fn collect_entries(app: &App, scope: SummaryScope) -> Vec<SummaryEntry<'_>> {
-    let all = scope == SummaryScope::All;
+    let mut entries = collect_scope_entries(app, scope != SummaryScope::Pending);
+    if scope == SummaryScope::New {
+        entries.retain(|entry| entry.new);
+    }
+    entries
+}
+
+fn collect_scope_entries(app: &App, all: bool) -> Vec<SummaryEntry<'_>> {
     let mut entries = Vec::new();
 
     if all {
-        for summary in &app.forge_review_summaries {
+        for (summary_idx, summary) in app.forge_review_summaries.iter().enumerate() {
             entries.push(SummaryEntry {
                 location: "Review".to_string(),
                 body: EntryBody::ReviewSummary(summary),
@@ -185,6 +208,8 @@ fn collect_entries(app: &App, scope: SummaryScope) -> Vec<SummaryEntry<'_>> {
                     summary_id: summary.id.clone(),
                 }),
                 delete_id: None,
+                seen: Some(SeenTarget::Summary(summary_idx)),
+                new: app.remote_summary_is_new(summary),
             });
         }
     }
@@ -203,17 +228,18 @@ fn collect_entries(app: &App, scope: SummaryScope) -> Vec<SummaryEntry<'_>> {
     }
 
     if all {
-        for thread in app
+        for (thread_idx, thread) in app
             .forge_review_threads
             .iter()
-            .filter(|thread| thread.line.is_none())
+            .enumerate()
+            .filter(|(_, thread)| thread.line.is_none())
         {
             let location = if thread.path.is_empty() {
                 "Review".to_string()
             } else {
                 thread.path.clone()
             };
-            entries.push(thread_entry(location, thread));
+            entries.push(thread_entry(app, location, thread_idx, thread));
         }
         if let Some(info) = &app.pr_info {
             for (index, comment) in info.issue_comments.iter().enumerate() {
@@ -225,6 +251,8 @@ fn collect_entries(app: &App, scope: SummaryScope) -> Vec<SummaryEntry<'_>> {
                         url: comment.url.clone(),
                     }),
                     delete_id: None,
+                    seen: Some(SeenTarget::IssueComment(index)),
+                    new: app.issue_comment_is_new(comment),
                 });
             }
         }
@@ -301,12 +329,13 @@ fn collect_entries(app: &App, scope: SummaryScope) -> Vec<SummaryEntry<'_>> {
         }
         if all {
             let path_str = path.to_string_lossy();
-            for thread in &app.forge_review_threads {
+            for (thread_idx, thread) in app.forge_review_threads.iter().enumerate() {
                 let Some(line) = thread.line else { continue };
                 if thread.path != *path_str {
                     continue;
                 }
-                let mut entry = thread_entry(thread_location(thread, line), thread);
+                let mut entry =
+                    thread_entry(app, thread_location(thread, line), thread_idx, thread);
                 if diff_file.is_none() {
                     entry.target = None;
                 }
@@ -342,10 +371,17 @@ fn local_entry(
         body: EntryBody::Local(comment),
         target,
         delete_id: (!comment.is_locked()).then(|| comment.id.clone()),
+        seen: None,
+        new: false,
     }
 }
 
-fn thread_entry(location: String, thread: &RemoteReviewThread) -> SummaryEntry<'_> {
+fn thread_entry<'a>(
+    app: &App,
+    location: String,
+    thread_idx: usize,
+    thread: &'a RemoteReviewThread,
+) -> SummaryEntry<'a> {
     SummaryEntry {
         location,
         body: EntryBody::Thread(thread),
@@ -353,6 +389,8 @@ fn thread_entry(location: String, thread: &RemoteReviewThread) -> SummaryEntry<'
             thread_id: thread.id.clone(),
         }),
         delete_id: None,
+        seen: Some(SeenTarget::Thread(thread_idx)),
+        new: app.remote_thread_is_new(thread),
     }
 }
 
@@ -395,6 +433,7 @@ fn summary_lines(
         let empty = match scope {
             SummaryScope::Pending => "No pending comments.",
             SummaryScope::All => "No comments.",
+            SummaryScope::New => "No new comments.",
         };
         return SummaryContent {
             lines: vec![SummaryRenderedLine::plain(Line::from(Span::styled(
@@ -404,6 +443,7 @@ fn summary_lines(
             comment_ranges: Vec::new(),
             targets: Vec::new(),
             comment_ids: Vec::new(),
+            seen_targets: Vec::new(),
         };
     }
 
@@ -411,6 +451,7 @@ fn summary_lines(
     let mut comment_ranges = Vec::with_capacity(entries.len());
     let mut targets = Vec::with_capacity(entries.len());
     let mut comment_ids = Vec::with_capacity(entries.len());
+    let mut seen_targets = Vec::with_capacity(entries.len());
     for (idx, entry) in entries.iter().enumerate() {
         let start_line = lines.len();
         // A resolved thread is muted, as in `:comments all`; an outdated one
@@ -454,6 +495,14 @@ fn summary_lines(
         for meta in entry_meta(app, &entry.body) {
             header.push(Span::styled(format!(" · {meta}"), dim));
         }
+        if entry.new {
+            header.push(Span::styled(
+                " · new",
+                Style::default()
+                    .fg(app.theme.diff_hunk_header)
+                    .add_modifier(Modifier::BOLD),
+            ));
+        }
         push_wrapped_header(&mut lines, header, width, idx);
         let body_style = if muted { dim } else { Style::default() };
         match entry.body {
@@ -483,6 +532,7 @@ fn summary_lines(
         comment_ranges.push((start_line, lines.len()));
         targets.push(entry.target.clone());
         comment_ids.push(entry.delete_id.clone());
+        seen_targets.push(entry.seen);
         lines.push(SummaryRenderedLine::plain(Line::default()));
     }
     SummaryContent {
@@ -490,6 +540,7 @@ fn summary_lines(
         comment_ranges,
         targets,
         comment_ids,
+        seen_targets,
     }
 }
 

@@ -82,6 +82,7 @@ fn sample_pr_info() -> PullRequestInfo {
             url: Some("https://github.com/owner/repo/actions/runs/1".to_string()),
         }],
         issue_comments: vec![PullRequestIssueComment {
+            id: None,
             author: Some("dave".to_string()),
             body: "Looks good".to_string(),
             url: Some("https://github.com/owner/repo/pull/42#issuecomment-1".to_string()),

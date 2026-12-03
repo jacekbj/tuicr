@@ -175,8 +175,22 @@ pub fn append_issue_comments_section(
             crate::ui::diff_view::skip_comment_box(lines, line_idx, rows);
             continue;
         }
+        // A comment the reviewer has not seen reads `[NOTE new @author]`. The
+        // badge sits on the top border, so the row count is unchanged.
+        let new_presentation;
+        let presentation = if app.issue_comment_is_new(comment) {
+            new_presentation = CommentTypePresentation {
+                label: format!("{} new", presentation.label)
+                    .trim_start()
+                    .to_string(),
+                color: presentation.color,
+            };
+            &new_presentation
+        } else {
+            &presentation
+        };
         for mut comment_line in
-            format_issue_comment_lines(&app.theme, comment, content_width, &presentation)
+            format_issue_comment_lines(&app.theme, comment, content_width, presentation)
         {
             let indicator = cursor_indicator(*line_idx, current_line_idx);
             comment_line.spans.insert(
@@ -510,6 +524,7 @@ mod tests {
                 url: Some("https://github.com/owner/repo/actions/runs/1".to_string()),
             }],
             issue_comments: vec![PullRequestIssueComment {
+                id: None,
                 author: Some("dave".to_string()),
                 body: "Looks good".to_string(),
                 url: Some("https://github.com/owner/repo/pull/42#issuecomment-1".to_string()),

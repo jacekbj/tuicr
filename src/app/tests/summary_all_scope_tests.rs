@@ -29,10 +29,10 @@ use crate::theme::Theme;
 use crate::vcs::traits::VcsType;
 use crate::vcs::{PrNoopVcs, VcsInfo};
 
-const A: &str = "src/a.rs";
-const B: &str = "src/b.rs";
+pub(super) const A: &str = "src/a.rs";
+pub(super) const B: &str = "src/b.rs";
 
-fn added_file(path: &str, lines: u32) -> DiffFile {
+pub(super) fn added_file(path: &str, lines: u32) -> DiffFile {
     let hunk_lines = (1..=lines)
         .map(|lineno| DiffLine {
             origin: LineOrigin::Addition,
@@ -65,7 +65,7 @@ fn added_file(path: &str, lines: u32) -> DiffFile {
     }
 }
 
-fn thread(id: &str, path: &str, line: Option<u32>, body: &str) -> RemoteReviewThread {
+pub(super) fn thread(id: &str, path: &str, line: Option<u32>, body: &str) -> RemoteReviewThread {
     RemoteReviewThread {
         id: id.into(),
         path: path.into(),
@@ -91,7 +91,7 @@ fn note(content: &str) -> Comment {
     )
 }
 
-fn pr_info(issue_comments: Vec<PullRequestIssueComment>) -> PullRequestInfo {
+pub(super) fn pr_info(issue_comments: Vec<PullRequestIssueComment>) -> PullRequestInfo {
     PullRequestInfo {
         details: PullRequestDetails {
             repository: ForgeRepository::github("github.com", "owner", "repo"),
@@ -123,7 +123,7 @@ fn pr_info(issue_comments: Vec<PullRequestIssueComment>) -> PullRequestInfo {
 
 /// A PR review of two added files (`src/a.rs` with 4 lines, `src/b.rs` with
 /// 2) and no comments yet.
-fn pr_app() -> App {
+pub(super) fn pr_app() -> App {
     let pr = PullRequestDiffSource {
         key: PrSessionKey::new(
             ForgeRepository::github("github.com", "owner", "repo"),
@@ -174,7 +174,7 @@ fn pr_app() -> App {
 
 /// Every kind of entry, in an order unlike the diff's, so the test proves
 /// the summary sorts them.
-fn pr_app_with_every_comment() -> App {
+pub(super) fn pr_app_with_every_comment() -> App {
     let mut app = pr_app();
     let mut resolved = thread("T-resolved", B, Some(1), "resolved thread");
     resolved.is_resolved = true;
@@ -201,6 +201,7 @@ fn pr_app_with_every_comment() -> App {
         url: "https://example.com/review".into(),
     }];
     app.pr_info = Some(pr_info(vec![PullRequestIssueComment {
+        id: None,
         author: Some("dave".into()),
         body: "conversation".into(),
         url: Some("https://example.com/issuecomment-1".into()),
@@ -219,21 +220,21 @@ fn pr_app_with_every_comment() -> App {
     app
 }
 
-fn draw_summary(app: &mut App) {
+pub(super) fn draw_summary(app: &mut App) {
     let mut terminal = Terminal::new(TestBackend::new(100, 60)).expect("terminal");
     terminal
         .draw(|frame| crate::ui::summary_popup::render_summary(frame, app, frame.area()))
         .expect("draw summary");
 }
 
-fn open_summary(app: &mut App, scope: SummaryScope) {
+pub(super) fn open_summary(app: &mut App, scope: SummaryScope) {
     app.summary_state.scope = scope;
     app.enter_summary_mode();
     draw_summary(app);
 }
 
 /// A short label per summary entry, from its target (or `-` without one).
-fn target_labels(app: &App) -> Vec<String> {
+pub(super) fn target_labels(app: &App) -> Vec<String> {
     app.summary_state
         .targets
         .iter()
@@ -251,7 +252,7 @@ fn target_labels(app: &App) -> Vec<String> {
         .collect()
 }
 
-fn select_target(app: &mut App, wanted: &str) {
+pub(super) fn select_target(app: &mut App, wanted: &str) {
     let idx = target_labels(app)
         .iter()
         .position(|label| label == wanted)
@@ -263,7 +264,7 @@ fn cursor_annotation(app: &App) -> &AnnotatedLine {
     &app.line_annotations[app.diff_state.cursor_line]
 }
 
-fn thread_idx(app: &App, id: &str) -> usize {
+pub(super) fn thread_idx(app: &App, id: &str) -> usize {
     app.forge_review_threads
         .iter()
         .position(|thread| thread.id == id)

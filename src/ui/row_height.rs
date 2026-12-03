@@ -50,6 +50,7 @@ pub(crate) fn annotation_row_height(app: &App, idx: usize) -> usize {
                     &app.theme,
                     summary,
                     app.forge_kind(),
+                    app.remote_summary_is_new(summary),
                 )
                 .into_iter()
                 .nth(row)
@@ -67,6 +68,7 @@ pub(crate) fn annotation_row_height(app: &App, idx: usize) -> usize {
                     thread,
                     muted,
                     app.forge_kind(),
+                    |comment| app.remote_comment_is_new(comment),
                 )
                 .into_iter()
                 .nth(row)

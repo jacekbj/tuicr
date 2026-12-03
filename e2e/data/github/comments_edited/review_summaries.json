@@ -1,0 +1,26 @@
+{
+ "data": {
+  "repository": {
+   "pullRequest": {
+    "reviews": {
+     "pageInfo": {
+      "hasNextPage": false,
+      "endCursor": null
+     },
+     "nodes": [
+      {
+       "id": "PRR_1",
+       "state": "COMMENTED",
+       "body": "review summary: looks good overall",
+       "author": {
+        "login": "erin"
+       },
+       "submittedAt": "2026-01-02T05:00:00Z",
+       "url": "https://github.com/octo/demo/pull/1#pullrequestreview-1"
+      }
+     ]
+    }
+   }
+  }
+ }
+}

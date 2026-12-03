@@ -63,6 +63,26 @@ fetching PR conversation comments, and `show_pr_checks = true` to show CI check 
 ([CONFIG.md](CONFIG.md#options)). A copied review (`y`) lists unresolved threads under
 `## Existing GitHub Comments`.
 
+### New and seen comments
+
+Remote comments you have not seen yet are tagged `new`: in their badge (`[github @alice new]`,
+`↳ @bob new` on a reply), on their comment navigator row, and as `[NOTE new @dave]` on a PR
+conversation comment. The status bar counts them (`NORMAL  3 new`), and a reviewed file that stays
+collapsed says how many of its threads are new (`· 2 comments (1 new)`).
+
+- On the first open every existing comment is new, except your own (by your forge login).
+- `s` on a thread, review summary or conversation comment marks it seen; `s` again marks it new.
+  `s` works on the selected row of the comment navigator and of `:summary` too.
+- `:seen all` marks every comment seen.
+- `:summary`'s **New** scope (`a` after All) lists what is left; marking an entry there drops it.
+- Marks are kept per comment id together with a hash of its body, so a comment edited in place
+  (a bot rewriting its walkthrough, say) is new again, and so is a thread that gets a new reply.
+- Marks are saved with the review session (`:w`), like reviewed marks, and carry over when the
+  PR gets new commits. Nothing is sent to the forge.
+
+Forges that report comment ids (GitHub, GitLab and others) get the tags; a comment without an
+id or URL is never tagged.
+
 ## Troubleshooting
 
 - **`GitHub integration requires gh`**: install the GitHub CLI and run `gh auth login`.

@@ -55,6 +55,7 @@ def main(s: Scenario) -> None:
     assert "@frank" in row, f"the cursor is not on the outdated thread: {row!r}"
     tui.reject(RESOLVED, 1)  # the previous jump's thread is hidden again
     tui.cmd("summary").wait_for(r"All Comments \(5\)")
+    tui.keys("a").wait_for(r"New Comments \(5\)")  # PR mode adds the New scope after All
     tui.keys("a").wait_for(r"Pending Comments \(0\)")
     tui.keys("Escape").wait_gone("SUMMARY")
     tui.quit()

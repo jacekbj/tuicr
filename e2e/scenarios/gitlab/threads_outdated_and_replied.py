@@ -30,5 +30,5 @@ def main(s: Scenario) -> None:
     tui.reject("STALE-INLINE-NOTE")  # else: outdated discussion shown as active by default
     tui.cmd("comments all")
     tui.wait_for("STALE-INLINE-NOTE", 5)  # else: outdated thread absent under :comments all
-    tui.check(r"@carol outdated\]", "no outdated badge")
+    tui.check(r"@carol outdated new\]", "no outdated badge")  # not yet seen
     tui.quit()

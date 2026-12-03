@@ -7,6 +7,35 @@ don't conflict with it.
 
 Each entry says what changed, how to use it, and where it landed.
 
+## 2026-12-03: New and seen remote PR comments
+
+Landed in [#4](https://github.com/jacekbj/tuicr/pull/4).
+
+- Remote comments you have not seen are tagged `new`: in thread and review
+  badges (`[github @alice new]`, `↳ @bob new` on a reply), on PR conversation
+  comments (`[NOTE new @dave]`), on comment navigator rows, and as
+  `· 2 comments (1 new)` on a collapsed reviewed file. The status bar counts
+  them: `NORMAL  3 new`.
+- On the first open every existing comment is new, except your own (by your
+  forge login). An in-place edit (body changed) or a new reply makes a seen
+  comment or thread new again.
+- `s` marks the thread, review summary or conversation comment at the cursor
+  seen; `s` again marks it new. It also works on the selected comment
+  navigator row and `:summary` entry. `:seen` and `:seen all` (everything)
+  are the commands.
+- `:summary`: in PR mode `a` cycles Pending → All → **New** (remote entries
+  not yet seen). New entries carry `· new`; `s` in New drops the entry.
+- Marks are stored in the review session as comment id → body hash, saved with
+  `:w` like reviewed marks, carried to new PR heads and merged with other
+  tuicr instances. Nothing is sent to the forge. Conversation comments now
+  carry GitHub's `IC_` id (the URL stands in where a forge has none).
+- Left out on purpose: marking seen when the cursor merely visits a comment,
+  periodic refetching, re-expanding a reviewed file for a new comment.
+- Docs: `docs/GITHUB.md` ("New and seen comments"), `docs/KEYBINDINGS.md`,
+  `docs/INTERNALS.md`, help popup. Tests: e2e `pr/unseen_comments_marked_seen`
+  (fixture variant `comments_edited`); unit tests in
+  `src/app/tests/seen_tests.rs`.
+
 ## 2026-12-03: Review progress in hunks and lines
 
 Landed in [#3](https://github.com/jacekbj/tuicr/pull/3).

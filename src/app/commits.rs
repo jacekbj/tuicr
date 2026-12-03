@@ -960,6 +960,7 @@ impl App {
         commits: &[crate::forge::traits::PullRequestCommit],
         review_metadata: &crate::forge::traits::PullRequestReviewMetadata,
     ) {
+        self.pr_viewer_login = review_metadata.viewer_login.clone();
         self.pr_last_reviewed_commit_index = if commits.len() > 1 {
             commits_since_last_review_selection(commits, review_metadata)
                 .map(|selection| selection.reviewed_index)
