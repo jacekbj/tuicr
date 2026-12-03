@@ -101,6 +101,17 @@ Press `?` to open help.
 These keys are only active while the file tree is focused — in the diff, `i` still
 edits the comment at the cursor and `/` still searches the diff.
 
+### Review progress
+
+The tree title reports progress three ways: files marked reviewed with `r`, and
+the share of hunks and of changed lines reviewed (`Files · 3/12 · 41% hunks ·
+37% lines`). A hunk counts when its file is reviewed or the hunk itself is marked
+with `R`; lines are the added and removed lines of those hunks, context left out.
+Percentages round down, so `100%` means nothing is left. The tree widens to fit
+the title within its usual cap; when it cannot, the title shortens to
+`Files · 3/12 · 41%h · 37%l`, then to `Files · 3/12`. A diff with no hunks (only
+binary files, say) shows the files count alone.
+
 ### Filtering
 
 `i` and `e` take case-insensitive regexes matched against each file's **full
