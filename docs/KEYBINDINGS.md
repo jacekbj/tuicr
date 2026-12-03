@@ -189,6 +189,8 @@ The title shows the selected comment's position and the total (`Comments · 17/3
 | `i` | Edit comment at cursor (vim: text cursor at start) |
 | `A` | Edit comment at cursor with text cursor at end (vim mode only) |
 | `e` | Open focused file in `$EDITOR` |
+| `<leader>v` | Open focused file in `$EDITOR` in a Zellij pane to the right |
+| `<leader>x` | Open focused file in `$EDITOR` in a Zellij pane below |
 | `y` | Copy review to clipboard |
 | `Y` | Copy the comment at cursor to clipboard |
 
@@ -213,6 +215,12 @@ take over the screen and tuicr reloads the diff once they exit. Windowed editors
 screen; reload with `:e` after editing. Adding `--wait` to the editor command opts a
 windowed editor back into the blocking behaviour. Set the `editor` config key to
 override `$EDITOR`.
+
+Inside Zellij, `<leader>v` (`:vsplit`) and `<leader>x` (`:split`) open a terminal
+editor in a new pane to the right of tuicr's or below it, at the same line `e` would,
+and the pane closes when the editor exits. tuicr stays on screen; reload with `:e`
+after editing. Outside Zellij they only show a warning. Windowed editors open their
+own window as they do with `e`.
 
 In PR review `e` opens the revision under review, not whatever the checkout
 happens to hold. When the local file *is* that revision you get the real file and
@@ -289,6 +297,8 @@ In command mode,
 | `:w` (`:write`) | Save session |
 | `:e` (`:reload`) | Reload diff files |
 | `:edit` | Open focused file in `$EDITOR` |
+| `:vsplit` (`:vs`) | Open focused file in `$EDITOR` in a Zellij pane to the right |
+| `:split` (`:sp`) | Open focused file in `$EDITOR` in a Zellij pane below |
 | `:clip` (`:export`) | Copy review to clipboard |
 | `:clipq` | Copy review to clipboard and quit without saving, like `:q!` (stays open when nothing was copied) |
 | `:file <path>` | Write the same review to `<path>`, replacing any file there (`~/` means home) |

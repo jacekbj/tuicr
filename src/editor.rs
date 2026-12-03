@@ -144,6 +144,31 @@ impl EditorCommand {
         })
     }
 
+    /// Wraps this invocation in a Zellij action that runs it in a new pane
+    /// beside tuicr's, which closes again when the editor exits.
+    ///
+    /// The Zellij server starts the pane, so the editor does not inherit
+    /// tuicr's working directory the way an in-place editor does: `cwd` passes
+    /// it on.
+    pub fn in_zellij_pane(&self, split: PaneSplit, cwd: Option<&Path>) -> Self {
+        let mut args: Vec<OsString> = vec![
+            "action".into(),
+            "new-pane".into(),
+            "--direction".into(),
+            split.zellij_direction().into(),
+            "--close-on-exit".into(),
+        ];
+        if let Some(cwd) = cwd {
+            args.extend(["--cwd".into(), cwd.as_os_str().to_os_string()]);
+        }
+        args.extend(["--".into(), OsString::from(&self.program)]);
+        args.extend(self.args.iter().cloned());
+        Self {
+            program: "zellij".to_string(),
+            args,
+        }
+    }
+
     /// Whether this invocation needs the terminal tuicr is drawn on.
     pub fn surface(&self) -> EditorSurface {
         // An explicit wait flag means the user wants tuicr to block until the
@@ -203,6 +228,38 @@ pub enum EditorSurface {
     Terminal,
     /// Opens its own window; tuicr keeps drawing.
     Gui,
+}
+
+/// Which side of tuicr's pane a split-pane editor opens on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PaneSplit {
+    /// A new pane to the right, side by side (vim's `:vsplit`).
+    Right,
+    /// A new pane below (vim's `:split`).
+    Down,
+}
+
+impl PaneSplit {
+    fn zellij_direction(self) -> &'static str {
+        match self {
+            Self::Right => "right",
+            Self::Down => "down",
+        }
+    }
+
+    /// Where the pane opens, as the status bar words it.
+    pub fn describe(self) -> &'static str {
+        match self {
+            Self::Right => "to the right",
+            Self::Down => "below",
+        }
+    }
+}
+
+/// Whether tuicr runs inside a Zellij session, the only multiplexer a
+/// split-pane editor can open in.
+pub fn inside_zellij() -> bool {
+    std::env::var_os("ZELLIJ").is_some()
 }
 
 /// Whether a program is a known editor that opens its own window.
@@ -446,6 +503,50 @@ mod tests {
             let command = EditorCommand::from_editor(editor, &target(Some(42)));
             assert_eq!(command.surface(), EditorSurface::Terminal, "{editor}");
         }
+    }
+
+    #[test]
+    fn zellij_pane_runs_the_editor_at_the_cursor_line() {
+        let editor = EditorCommand::from_editor("nvim -u NONE", &target(Some(42)));
+        let pane = editor.in_zellij_pane(PaneSplit::Right, Some(Path::new("/repo")));
+        assert_eq!(pane.program, "zellij");
+        assert_eq!(
+            args(&pane),
+            vec![
+                "action",
+                "new-pane",
+                "--direction",
+                "right",
+                "--close-on-exit",
+                "--cwd",
+                "/repo",
+                "--",
+                "nvim",
+                "-u",
+                "NONE",
+                "+42",
+                "/repo/src/main.rs",
+            ]
+        );
+    }
+
+    #[test]
+    fn zellij_pane_below_without_cwd() {
+        let editor = EditorCommand::from_editor("vim", &target(None));
+        let pane = editor.in_zellij_pane(PaneSplit::Down, None);
+        assert_eq!(
+            args(&pane),
+            vec![
+                "action",
+                "new-pane",
+                "--direction",
+                "down",
+                "--close-on-exit",
+                "--",
+                "vim",
+                "/repo/src/main.rs",
+            ]
+        );
     }
 
     #[test]

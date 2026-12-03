@@ -7,6 +7,7 @@ use crate::app::{
     self, App, CommandCompletionState, ExpandDirection, FileTreeItem, FileTreePrompt, FocusedPanel,
     GapCursorHit, InputMode, TargetTab, VisualSelection,
 };
+use crate::editor::PaneSplit;
 use crate::error::TuicrError;
 use crate::forge::remote_comments::PrCommentsVisibility;
 use crate::forge::submit::SubmitEvent;
@@ -151,6 +152,8 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> bool {
             KeyCode::Char('f') => Some(Action::ToggleSingleFileView),
             KeyCode::Char('n') => Some(Action::ToggleRelativeNumber),
             KeyCode::Char('p') => Some(Action::FilePicker),
+            KeyCode::Char('v') => Some(Action::EditFileSplitRight),
+            KeyCode::Char('x') => Some(Action::EditFileSplitDown),
             _ => None,
         }
     } else {
@@ -376,6 +379,8 @@ fn handle_mode_independent_action(app: &mut App, invocation: &Invocation) -> boo
         Action::ExportQuit => export_quit(app),
         Action::Reload => reload_review(app),
         Action::EditFile => app.queue_editor_for_focused_item(),
+        Action::EditFileSplitRight => app.queue_editor_in_split(PaneSplit::Right),
+        Action::EditFileSplitDown => app.queue_editor_in_split(PaneSplit::Down),
         // In a visual selection `y` copies the selection instead.
         Action::ExportToClipboard if app.input_mode != InputMode::VisualSelect => {
             handle_export(app);

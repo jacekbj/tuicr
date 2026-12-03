@@ -12,7 +12,9 @@ use crossterm::{
 use tuicr::app::{self, App, AppStartupOptions, FocusedPanel};
 use tuicr::cli::parse_cli_args;
 use tuicr::config::IgnoreWhitespaceConfig;
-use tuicr::editor::{EditorCommand, EditorError, EditorLaunch, EditorSurface, EditorTarget};
+use tuicr::editor::{
+    EditorCommand, EditorError, EditorLaunch, EditorSurface, EditorTarget, PaneSplit,
+};
 use tuicr::handler::{handle_mouse_event, handle_paste};
 use tuicr::terminal_state::{TerminalFeatures, TerminalSession};
 use tuicr::theme::{is_syntax_theme_fallback_warning, resolve_theme_with_config};
@@ -589,25 +591,35 @@ fn main() -> anyhow::Result<()> {
                         break;
                     }
                     if let Some(target) = app.take_pending_editor_target() {
+                        let split = app.pending_editor_split.take();
                         match run_editor_from_tui(
                             &mut terminal,
                             &target,
+                            split,
                             app.editor_override.as_deref(),
                             app.output_to_stdout,
                         ) {
                             // The editor is still open, so there is nothing to
                             // pick up yet; the user reloads once they are done.
-                            Ok(Ok(EditorOutcome::Detached(launch))) => {
+                            Ok(Ok(EditorOutcome::Detached { launch, pane })) => {
                                 app.track_editor_launch(launch);
+                                let place = pane
+                                    .map(|split| format!(" in a pane {}", split.describe()))
+                                    .unwrap_or_default();
                                 let hint = if app.diff_source.includes_worktree_changes() {
                                     " (:e to reload)"
                                 } else {
                                     ""
                                 };
-                                app.set_message(format!("Opened {}{hint}", target.label));
+                                app.set_message(format!("Opened {}{place}{hint}", target.label));
                             }
                             Ok(Ok(EditorOutcome::Finished)) => {
                                 app.reload_after_editor(&target.label);
+                            }
+                            Ok(Ok(EditorOutcome::NoSplitPanes)) => {
+                                app.set_warning(
+                                    "Split panes need Zellij; :edit opens the file here",
+                                );
                             }
                             Ok(Err(err)) => app.set_error(err.to_string()),
                             Err(err) => app.set_error(format!("Failed to restore terminal: {err}")),
@@ -665,21 +677,45 @@ fn main() -> anyhow::Result<()> {
 enum EditorOutcome {
     /// A terminal editor ran to completion.
     Finished,
-    /// A windowed editor was launched and is still open.
-    Detached(EditorLaunch),
+    /// A windowed editor, or a terminal editor in a pane of its own, was
+    /// launched and is still open.
+    Detached {
+        launch: EditorLaunch,
+        /// The pane beside tuicr's that the editor opened in, if any.
+        pane: Option<PaneSplit>,
+    },
+    /// A split pane was asked for outside Zellij; nothing was opened.
+    NoSplitPanes,
 }
 
 fn run_editor_from_tui<W: Write>(
     terminal: &mut TerminalSession<W>,
     target: &EditorTarget,
+    split: Option<PaneSplit>,
     editor_override: Option<&str>,
     output_to_stdout: bool,
 ) -> anyhow::Result<Result<EditorOutcome, EditorError>> {
     let command = EditorCommand::from_env(editor_override, target);
     // Windowed editors never draw on our terminal, so suspending would only
-    // blank the TUI for as long as the editor takes to come up.
+    // blank the TUI for as long as the editor takes to come up. They open a
+    // window of their own, so a split asked for here has nothing to split.
     if command.surface() == EditorSurface::Gui {
-        return Ok(tuicr::editor::launch_editor(&command).map(EditorOutcome::Detached));
+        return Ok(tuicr::editor::launch_editor(&command)
+            .map(|launch| EditorOutcome::Detached { launch, pane: None }));
+    }
+    // A terminal editor in a pane of its own leaves tuicr's terminal alone.
+    if let Some(split) = split {
+        if !tuicr::editor::inside_zellij() {
+            return Ok(Ok(EditorOutcome::NoSplitPanes));
+        }
+        let cwd = std::env::current_dir().ok();
+        let pane = command.in_zellij_pane(split, cwd.as_deref());
+        return Ok(
+            tuicr::editor::launch_editor(&pane).map(|launch| EditorOutcome::Detached {
+                launch,
+                pane: Some(split),
+            }),
+        );
     }
     let suspension = terminal.suspend()?;
     // When tuicr was launched with `--stdout`, its own stdout is a file or

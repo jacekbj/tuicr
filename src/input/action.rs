@@ -62,6 +62,10 @@ pub enum Action {
     /// Delete the comment under the cursor (`dd`).
     DeleteComment,
     EditFile,
+    /// Open the focused file in a Zellij pane to the right (`:vsplit`).
+    EditFileSplitRight,
+    /// Open the focused file in a Zellij pane below (`:split`).
+    EditFileSplitDown,
     Stage,
     SearchNext,
     SearchPrev,
@@ -428,6 +432,8 @@ pub const ACTIONS: &[ActionSpec] = &[
     spec(A::EditCommentAtEnd, "edit-comment-at-end", Ignore, "Edit the comment at cursor, text cursor at end"),
     spec(A::DeleteComment, "delete-comment", Ignore, "Delete the comment at cursor"),
     spec(A::EditFile, "edit-file", Ignore, "Open the focused file in $EDITOR").cmd(&["edit"]),
+    spec(A::EditFileSplitRight, "edit-file-split-right", Ignore, "Open the focused file in $EDITOR in a Zellij pane to the right").cmd(&["vsplit", "vs"]),
+    spec(A::EditFileSplitDown, "edit-file-split-down", Ignore, "Open the focused file in $EDITOR in a Zellij pane below").cmd(&["split", "sp"]),
     spec(A::EnterVisualMode, "visual-mode", Ignore, "Start a visual selection"),
     spec(A::AddRangeComment, "comment-range", Ignore, "Comment on the selection"),
     spec(A::AddRangeSuggestion, "suggest-range", Ignore, "Suggest a change to the selection"),

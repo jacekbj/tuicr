@@ -8,7 +8,7 @@ use ratatui::style::Color;
 
 use crate::comment_vim::CommentVimEditor;
 use crate::config::{CommentTypeConfig, ExportConfig, GeneratedConfig};
-use crate::editor::{EditorLaunch, EditorTarget};
+use crate::editor::{EditorLaunch, EditorTarget, PaneSplit};
 use crate::error::{Result, TuicrError};
 use crate::forge::context::{ContextProvider, ForgeContextProvider, VcsContextProvider};
 use crate::forge::selector::PullRequestsTab;
@@ -1280,6 +1280,9 @@ pub struct App {
     pub diff_files: Vec<DiffFile>,
     pub diff_source: DiffSource,
     pub pending_editor_target: Option<EditorTarget>,
+    /// Pane the queued editor opens in, beside tuicr's; `None` hands it
+    /// tuicr's own terminal. Set with `pending_editor_target`.
+    pub pending_editor_split: Option<PaneSplit>,
     pub editor_override: Option<String>,
     /// Windowed editors that have not exited yet; polled by
     /// `poll_editor_launches`.

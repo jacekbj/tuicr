@@ -558,6 +558,7 @@ impl App {
             diff_files,
             diff_source,
             pending_editor_target: None,
+            pending_editor_split: None,
             editor_override: None,
             editor_launches: Vec::new(),
             input_mode,

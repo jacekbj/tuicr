@@ -704,6 +704,20 @@ pub fn render_help(frame: &mut Frame, app: &mut App) {
         ]),
         Line::from(vec![
             Span::styled(
+                format!("  {leader}v        "),
+                Style::default().add_modifier(Modifier::BOLD),
+            ),
+            Span::raw("Open focused file in a Zellij pane to the right"),
+        ]),
+        Line::from(vec![
+            Span::styled(
+                format!("  {leader}x        "),
+                Style::default().add_modifier(Modifier::BOLD),
+            ),
+            Span::raw("Open focused file in a Zellij pane below"),
+        ]),
+        Line::from(vec![
+            Span::styled(
                 "  v/V       ",
                 Style::default().add_modifier(Modifier::BOLD),
             ),
@@ -839,6 +853,20 @@ pub fn render_help(frame: &mut Frame, app: &mut App) {
                 Style::default().add_modifier(Modifier::BOLD),
             ),
             Span::raw("Open focused file in editor config / $EDITOR"),
+        ]),
+        Line::from(vec![
+            Span::styled(
+                "  :vsplit   ",
+                Style::default().add_modifier(Modifier::BOLD),
+            ),
+            Span::raw("Open focused file in a Zellij pane to the right (also :vs)"),
+        ]),
+        Line::from(vec![
+            Span::styled(
+                "  :split    ",
+                Style::default().add_modifier(Modifier::BOLD),
+            ),
+            Span::raw("Open focused file in a Zellij pane below (also :sp)"),
         ]),
         Line::from(vec![
             Span::styled(
