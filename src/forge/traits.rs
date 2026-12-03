@@ -619,10 +619,20 @@ pub struct PullRequestCheckStatus {
 /// A top-level PR conversation comment (issue comment), not tied to a review or diff line.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PullRequestIssueComment {
+    /// Forge-assigned id (GitHub `IC_…`), when the forge reports one. Keys
+    /// the comment's seen mark; the URL stands in when it is missing.
+    pub id: Option<String>,
     pub author: Option<String>,
     pub body: String,
     pub url: Option<String>,
     pub created_at: Option<DateTime<Utc>>,
+}
+
+impl PullRequestIssueComment {
+    /// Key for the seen map: the id, else the permalink.
+    pub fn seen_key(&self) -> Option<&str> {
+        self.id.as_deref().or(self.url.as_deref())
+    }
 }
 
 /// Extended PR metadata rendered at the top of the diff view.

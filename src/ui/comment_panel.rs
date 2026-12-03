@@ -388,11 +388,14 @@ pub fn format_comment_input_lines(
 /// Visually distinct from local drafts: the `[forge @author]` badge on
 /// the root header, and a muted palette throughout for resolved/outdated
 /// threads.
+/// `is_new` says which comments the reviewer has not seen; their header
+/// carries a `new` tag (see `App::remote_comment_is_new`).
 pub fn format_remote_thread_lines(
     theme: &Theme,
     thread: &crate::forge::remote_comments::RemoteReviewThread,
     muted: bool,
     forge_kind: Option<ForgeKind>,
+    is_new: impl Fn(&crate::forge::remote_comments::RemoteReviewComment) -> bool,
 ) -> Vec<Line<'static>> {
     let (badge_fg, border_fg, body_fg) = if muted {
         (theme.fg_dim, theme.fg_dim, theme.fg_dim)
@@ -429,6 +432,7 @@ pub fn format_remote_thread_lines(
             } else if thread.is_outdated {
                 badge_text.push_str(" outdated");
             }
+            badge_text.push_str(new_suffix(is_new(comment)));
             badge_text.push_str("] ");
             result.push(Line::from(vec![
                 Span::styled("    ├── ".to_string(), border_style),
@@ -440,7 +444,11 @@ pub fn format_remote_thread_lines(
             result.push(Line::from(vec![
                 Span::styled("    ├── ".to_string(), border_style),
                 Span::styled(
-                    format!("↳ @{author}{} ", draft_suffix(comment)),
+                    format!(
+                        "↳ @{author}{}{} ",
+                        draft_suffix(comment),
+                        new_suffix(is_new(comment))
+                    ),
                     reply_badge_style,
                 ),
                 Span::styled("─".repeat(28), border_style),
@@ -465,6 +473,11 @@ pub fn format_remote_thread_lines(
     result
 }
 
+/// ` new` for a remote comment the reviewer has not marked seen.
+fn new_suffix(is_new: bool) -> &'static str {
+    if is_new { " new" } else { "" }
+}
+
 /// ` draft` for a comment that is still the viewer's unpublished draft.
 fn draft_suffix(comment: &crate::forge::remote_comments::RemoteReviewComment) -> &'static str {
     if comment.is_draft { " draft" } else { "" }
@@ -477,6 +490,7 @@ pub fn format_remote_review_summary_lines(
     theme: &Theme,
     summary: &crate::forge::remote_comments::RemoteReviewSummary,
     forge_kind: Option<ForgeKind>,
+    is_new: bool,
 ) -> Vec<Line<'static>> {
     let badge_fg = theme.diff_hunk_header;
     let border_fg = theme.diff_hunk_header;
@@ -492,6 +506,7 @@ pub fn format_remote_review_summary_lines(
         badge_text.push(' ');
         badge_text.push_str(state_label);
     }
+    badge_text.push_str(new_suffix(is_new));
     badge_text.push_str("] ");
 
     let mut result = Vec::new();
@@ -1256,8 +1271,13 @@ mod tests {
             }],
         };
 
-        let lines =
-            format_remote_thread_lines(&test_theme(), &thread, false, Some(ForgeKind::GitLab));
+        let lines = format_remote_thread_lines(
+            &test_theme(),
+            &thread,
+            false,
+            Some(ForgeKind::GitLab),
+            |_| false,
+        );
         let header = lines[0]
             .spans
             .iter()
@@ -1288,8 +1308,13 @@ mod tests {
             comments: vec![comment("root", true), comment("reply", true)],
         };
 
-        let lines =
-            format_remote_thread_lines(&test_theme(), &thread, false, Some(ForgeKind::Gerrit));
+        let lines = format_remote_thread_lines(
+            &test_theme(),
+            &thread,
+            false,
+            Some(ForgeKind::Gerrit),
+            |_| false,
+        );
         let text: Vec<String> = lines
             .iter()
             .map(|line| {
@@ -1315,8 +1340,12 @@ mod tests {
             url: String::new(),
         };
 
-        let lines =
-            format_remote_review_summary_lines(&test_theme(), &summary, Some(ForgeKind::GitHub));
+        let lines = format_remote_review_summary_lines(
+            &test_theme(),
+            &summary,
+            Some(ForgeKind::GitHub),
+            false,
+        );
         let header = lines[0]
             .spans
             .iter()

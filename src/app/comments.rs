@@ -168,7 +168,10 @@ impl App {
                 let author = thread.root().and_then(|c| c.author.clone());
                 Some(CommentNavigatorItem {
                     key: CommentNavigatorKey::Remote { thread_idx },
-                    kind: CommentNavigatorKind::Remote { muted },
+                    kind: CommentNavigatorKind::Remote {
+                        muted,
+                        new: self.remote_thread_is_new(thread),
+                    },
                     target_annotation,
                     path: Some(thread.path.clone()),
                     line: thread.line,
@@ -180,7 +183,10 @@ impl App {
                 let summary = self.forge_review_summaries.get(summary_idx)?;
                 Some(CommentNavigatorItem {
                     key: CommentNavigatorKey::RemoteReview { summary_idx },
-                    kind: CommentNavigatorKind::Remote { muted: false },
+                    kind: CommentNavigatorKind::Remote {
+                        muted: false,
+                        new: self.remote_summary_is_new(summary),
+                    },
                     target_annotation,
                     path: None,
                     line: None,

@@ -1642,6 +1642,9 @@ pub struct App {
     /// by the viewer's latest submitted review. Commits at this index and
     /// older get a reviewed marker in the inline selector.
     pub pr_last_reviewed_commit_index: Option<usize>,
+    /// PR mode: the forge login of whoever runs tuicr, when the forge reports
+    /// it. Their own remote comments never count as new.
+    pub pr_viewer_login: Option<String>,
     /// In-flight range re-fetch driven by toggling commits in the inline
     /// selector while in PR mode. Drives a spinner in the status bar.
     pub pr_range_reload_state: Option<PrRangeReloadRequest>,
@@ -1839,7 +1842,11 @@ pub enum CommentNavigatorKey {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CommentNavigatorKind {
     Local(CommentType),
-    Remote { muted: bool },
+    /// `new`: the item has comments the reviewer has not marked seen.
+    Remote {
+        muted: bool,
+        new: bool,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2168,6 +2175,9 @@ pub enum SummaryScope {
     /// whatever `:comments` shows, remote review summaries and PR
     /// conversation comments.
     All,
+    /// PR mode: remote comments the reviewer has not marked seen, in the
+    /// same order as All.
+    New,
 }
 
 #[derive(Debug, Default)]
@@ -2187,6 +2197,8 @@ pub struct SummaryState {
     /// A target is absent when the comment is hidden by the current diff,
     /// commit selection, or file-tree filters.
     pub targets: Vec<Option<SummaryCommentTarget>>,
+    /// What `s` marks seen, per entry; `None` for a local comment.
+    pub seen_targets: Vec<Option<SeenTarget>>,
     pub(crate) selection_needs_scroll: bool,
 }
 
@@ -2325,6 +2337,8 @@ mod navigation;
 mod pr;
 mod reviewed;
 mod search;
+mod seen;
+pub use seen::SeenTarget;
 mod session;
 pub mod sessions_tab;
 mod submit;

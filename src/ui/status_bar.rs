@@ -375,6 +375,9 @@ pub fn render_status_bar(frame: &mut Frame, app: &App, area: Rect) {
                 InputMode::Comment => Cow::Borrowed("   ctrl-s save \u{00b7} esc cancel"),
                 InputMode::Help => Cow::Borrowed("   / search · n/N match · q/?/esc close"),
                 InputMode::MessageDetails => Cow::Borrowed("   j/k scroll · q/esc close"),
+                InputMode::Summary if app.is_pr_mode() => Cow::Borrowed(
+                    "   j/k select · a pending/all/new · s seen · dd delete · ↵ jump · q/esc close",
+                ),
                 InputMode::Summary => Cow::Borrowed(
                     "   j/k select · a pending/all · dd delete · ↵ jump · q/esc close",
                 ),
@@ -404,7 +407,19 @@ pub fn render_status_bar(frame: &mut Frame, app: &App, area: Rect) {
         };
         let hints_span = Span::styled(hints, Style::default().fg(theme.fg_secondary));
 
-        let mut spans = vec![mode_span, hints_span];
+        let mut spans = vec![mode_span];
+        // Remote comments the reviewer has not marked seen, so a returning
+        // reviewer sees at once whether anything changed.
+        let new_comments = app.new_remote_comment_count();
+        if new_comments > 0 {
+            spans.push(Span::styled(
+                format!(" {new_comments} new "),
+                Style::default()
+                    .fg(theme.diff_hunk_header)
+                    .add_modifier(Modifier::BOLD),
+            ));
+        }
+        spans.push(hints_span);
         if app.input_mode == InputMode::Normal
             && app.message.is_none()
             && let Some((current, total)) = app.search_match_position()

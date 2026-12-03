@@ -52,6 +52,10 @@ pub enum Action {
     // Review actions
     ToggleReviewed,
     ToggleHunkReviewed,
+    /// Mark the remote comment at the cursor seen, or new again (`s`).
+    ToggleSeen,
+    /// Mark every remote comment seen (`:seen all`).
+    MarkAllSeen,
     AddLineComment,
     AddFileComment,
     EditComment,
@@ -427,6 +431,8 @@ pub const ACTIONS: &[ActionSpec] = &[
     // Review
     spec(A::ToggleReviewed, "toggle-reviewed", Ignore, "Toggle file reviewed"),
     spec(A::ToggleHunkReviewed, "toggle-hunk-reviewed", Ignore, "Toggle hunk reviewed"),
+    spec(A::ToggleSeen, "toggle-seen", Ignore, "Mark the remote comment at cursor seen, or new again (PR mode)").cmd(&["seen"]),
+    spec(A::MarkAllSeen, "seen-all", Ignore, "Mark every remote comment seen (PR mode)").cmd(&["seen all"]),
     spec(A::AddLineComment, "comment-line", Ignore, "Comment on the cursor line"),
     spec(A::AddFileComment, "comment-file", Ignore, "Comment on the file"),
     spec(A::AddReviewComment, "comment-review", Ignore, "Comment on the whole review"),

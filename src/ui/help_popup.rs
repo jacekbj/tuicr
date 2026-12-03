@@ -634,6 +634,13 @@ pub fn render_help(frame: &mut Frame, app: &mut App) {
         ]),
         Line::from(vec![
             Span::styled(
+                "  s         ",
+                Style::default().add_modifier(Modifier::BOLD),
+            ),
+            Span::raw("Mark the remote comment at cursor seen, or new again (PR mode)"),
+        ]),
+        Line::from(vec![
+            Span::styled(
                 "  Space     ",
                 Style::default().add_modifier(Modifier::BOLD),
             ),
@@ -936,7 +943,7 @@ pub fn render_help(frame: &mut Frame, app: &mut App) {
                 "  :summary  ",
                 Style::default().add_modifier(Modifier::BOLD),
             ),
-            Span::raw("Pending comments; a all, j/k select, dd delete, Enter jumps"),
+            Span::raw("Pending comments; a all/new, s seen, j/k select, dd delete, Enter jumps"),
         ]),
         Line::from(vec![
             Span::styled(
@@ -1014,6 +1021,10 @@ pub fn render_help(frame: &mut Frame, app: &mut App) {
                 Style::default().add_modifier(Modifier::BOLD),
             ),
             Span::raw("  Hide remote comments in PR mode"),
+        ]),
+        Line::from(vec![
+            Span::styled("  :seen all", Style::default().add_modifier(Modifier::BOLD)),
+            Span::raw("  Mark every remote comment seen (PR mode)"),
         ]),
         Line::from(vec![
             Span::styled(

@@ -1016,8 +1016,13 @@ fn render_remote_threads_for_anchor(
 
         // Render the entire thread as one fused box so it reads as a
         // single discussion unit.
-        let thread_lines =
-            comment_panel::format_remote_thread_lines(&app.theme, thread, muted, app.forge_kind());
+        let thread_lines = comment_panel::format_remote_thread_lines(
+            &app.theme,
+            thread,
+            muted,
+            app.forge_kind(),
+            |comment| app.remote_comment_is_new(comment),
+        );
         let box_top_row = *line_idx;
         for mut comment_line in thread_lines {
             let indicator = cursor_indicator(*line_idx, current_line_idx);
@@ -1912,8 +1917,8 @@ mod remote_comments_snapshot_tests {
         // then — the badge appears somewhere in the rendered frame
         let body = body_text(&buffer);
         assert!(
-            body.contains("[github @alice]"),
-            "expected [github @alice] badge in:\n{body}"
+            body.contains("[github @alice new]"),
+            "expected [github @alice new] badge in:\n{body}"
         );
         assert!(
             body.contains("looks good?"),
@@ -2126,7 +2131,7 @@ mod remote_comments_snapshot_tests {
         // then — the resolved badge appears with the "resolved" marker
         let after = body_text(&draw(&mut app));
         assert!(
-            after.contains("[github @alice resolved]"),
+            after.contains("[github @alice resolved new]"),
             "expected resolved badge in:\n{after}"
         );
     }
@@ -2139,7 +2144,7 @@ mod remote_comments_snapshot_tests {
         app.rebuild_annotations();
         // sanity: visible by default
         let before = body_text(&draw(&mut app));
-        assert!(before.contains("[github @alice]"));
+        assert!(before.contains("[github @alice new]"));
 
         assert!(app.set_remote_comments_visibility(PrCommentsVisibility::Hide));
         // then
@@ -2167,7 +2172,7 @@ mod remote_comments_snapshot_tests {
         let body = body_text(&draw(&mut app));
         // then
         assert!(
-            body.contains("[github @bob outdated]"),
+            body.contains("[github @bob outdated new]"),
             "expected outdated badge in:\n{body}"
         );
     }

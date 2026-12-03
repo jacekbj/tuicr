@@ -1,6 +1,6 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
 
 use super::comment::{Comment, LineSide};
@@ -220,6 +220,12 @@ pub struct ReviewSession {
     /// deserialize as `false`.
     #[serde(default)]
     pub pr_description_reviewed: bool,
+    /// PR mode only: remote comments the reviewer marked seen, from the
+    /// comment's forge id to the `body_fingerprint` it had then. A comment is
+    /// new while its id is missing or its body has changed since. Carried to
+    /// new heads unconditionally, like `pr_description_reviewed`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub seen_remote_comments: BTreeMap<String, String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     #[serde(default)]
@@ -253,6 +259,7 @@ impl ReviewSession {
             remote_comments_visibility: PrCommentsVisibility::default(),
             commit_selection_range: None,
             pr_description_reviewed: false,
+            seen_remote_comments: BTreeMap::new(),
             created_at: now,
             updated_at: now,
             review_comments: Vec::new(),
@@ -265,8 +272,11 @@ impl ReviewSession {
         self.files.values().filter(|f| f.reviewed).count()
     }
 
+    /// Reviewed marks, or (PR mode) seen marks on remote comments: state
+    /// worth keeping a session for even without comments.
     pub fn has_reviewed_state(&self) -> bool {
         self.pr_description_reviewed
+            || !self.seen_remote_comments.is_empty()
             || self
                 .files
                 .values()

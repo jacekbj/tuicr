@@ -1641,6 +1641,7 @@ fn add_remote_threads_to_line(
             thread,
             muted,
             ctx.app.forge_kind(),
+            |comment| ctx.app.remote_comment_is_new(comment),
         );
         let box_top_row = line_idx;
         for mut comment_line in thread_lines {
@@ -2209,7 +2210,7 @@ mod remote_comments_side_by_side_snapshot_tests {
         // then
         let body = body_text(&buffer);
         assert!(
-            body.contains("[github @alice]"),
+            body.contains("[github @alice new]"),
             "expected badge in side-by-side render:\n{body}"
         );
     }

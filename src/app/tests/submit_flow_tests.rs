@@ -1823,6 +1823,7 @@ fn should_yank_top_level_pr_comment() {
     };
     let mut info = PullRequestInfo::from_details(details);
     info.issue_comments = vec![PullRequestIssueComment {
+        id: None,
         author: Some("alice".into()),
         body: "Top-level PR comment".into(),
         url: None,

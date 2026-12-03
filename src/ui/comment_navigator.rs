@@ -87,7 +87,7 @@ fn render_comment_row(app: &App, item: &CommentNavigatorItem) -> Line<'static> {
                 styles::comment_type_style(&app.theme, app.comment_type_color(comment_type)),
             )
         }
-        CommentNavigatorKind::Remote { muted } => {
+        CommentNavigatorKind::Remote { muted, .. } => {
             let style = if *muted {
                 styles::dim_style(&app.theme)
             } else {
@@ -115,7 +115,17 @@ fn render_comment_row(app: &App, item: &CommentNavigatorItem) -> Line<'static> {
         ));
     }
     spans.push(Span::styled(location, dim_style));
+    if matches!(item.kind, CommentNavigatorKind::Remote { new: true, .. }) {
+        spans.push(Span::styled(" new".to_string(), new_tag_style(&app.theme)));
+    }
     Line::from(spans)
+}
+
+/// The `new` tag on navigator rows of unseen remote comments.
+fn new_tag_style(theme: &crate::theme::Theme) -> Style {
+    Style::default()
+        .fg(theme.diff_hunk_header)
+        .add_modifier(Modifier::BOLD)
 }
 
 fn line_width(line: &Line<'_>) -> usize {

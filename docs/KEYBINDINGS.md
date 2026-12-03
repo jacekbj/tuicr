@@ -184,6 +184,9 @@ The title shows the selected comment's position and the total (`Comments · 17/3
 | `j` / `k` | Move selection |
 | `h` / `l` | Scroll rows left / right |
 | `Enter` | Jump to selected comment |
+| `s` | Mark the selected remote comment seen, or new again (PR mode) |
+
+Remote rows the reviewer has not seen yet end in `new` ([GITHUB.md](GITHUB.md#new-and-seen-comments)).
 
 ## Review actions
 
@@ -191,6 +194,7 @@ The title shows the selected comment's position and the total (`Comments · 17/3
 |-----|--------|
 | `r` | Toggle file reviewed (on the PR description: mark it reviewed and collapse it to one row) |
 | `R` | Toggle hunk reviewed |
+| `s` | Mark the remote comment at the cursor seen, or new again (PR mode; [GITHUB.md](GITHUB.md#new-and-seen-comments)) |
 | `Space` | Expand / collapse the file under the cursor, independent of reviewed/generated status (diff panel; no effect in single-file view) |
 | `c` | Add line comment (or file comment if not on a diff line) |
 | `C` | Add file comment |
@@ -314,7 +318,7 @@ In command mode,
 | `:clipq` | Copy review to clipboard and quit without saving, like `:q!` (stays open when nothing was copied) |
 | `:file <path>` | Write the same review to `<path>`, replacing any file there (`~/` means home) |
 | `:copy-url` | Copy the open PR URL to clipboard (PR mode) |
-| `:summary` | Show all pending local-draft comments, or with `a` every comment of the review; `j`/`k` select, `dd` deletes, and `Enter` jumps |
+| `:summary` | Show all pending local-draft comments, or with `a` every comment of the review (and in PR mode the new remote ones); `j`/`k` select, `dd` deletes, `s` marks seen, and `Enter` jumps |
 | `:diff` | Toggle diff view (unified / side-by-side) |
 | `:theme` | Open the runtime theme picker (live preview; `/` filters, `Enter` keeps it for the session, `Esc` reverts) |
 | `:theme <name>` | Apply `<name>` for this session directly, without opening the picker |
@@ -332,6 +336,8 @@ In command mode,
 | `:comments unresolved` | Show unresolved remote comments (PR mode, default) |
 | `:comments all` | Show all remote comments including resolved and outdated |
 | `:comments hide` | Hide remote comments in PR mode |
+| `:seen` | Mark the remote comment at the cursor seen, or new again (PR mode) |
+| `:seen all` | Mark every remote comment seen (PR mode) |
 | `:set wrap` | Enable line wrap in diff view |
 | `:set wrap!` (`:wrap`) | Toggle line wrap in diff view |
 | `:set relativenumber` / `:set norelativenumber` | Enable / disable relative rendered-row numbers |
@@ -397,6 +403,11 @@ labelled but not dimmed. `Enter` jumps to any of them. A thread that `:comments`
 on its own for the jump, until the next summary jump or `:comments` command; `:comments` itself is
 unchanged. A thread on a file the diff lacks is listed but cannot be jumped to. Remote and
 submitted comments are read-only, so `dd` leaves them alone.
+
+In PR mode `a` goes on from All to **New**: the remote entries you have not marked seen, in
+All's order, then back to Pending. Every remote entry of All and New that is new carries
+` · new`. `s` marks the selected remote entry seen (again: new); in New it then leaves the list.
+See [GITHUB.md](GITHUB.md#new-and-seen-comments).
 
 The theme picker lists every bundled theme plus any local `*.toml` themes in the theme directory.
 `j`/`k` move the selection and immediately repaint the UI with that theme (live preview) without

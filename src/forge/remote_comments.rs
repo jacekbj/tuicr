@@ -3,10 +3,21 @@
 //! These types carry existing GitHub review discussions into the App for
 //! read-only display, filtering, and export. They are deliberately
 //! source-of-truth-on-remote: we never mutate, reply to, or persist them
-//! locally past the in-memory cache.
+//! locally past the in-memory cache. The one thing kept is which comments the
+//! reviewer has seen: `ReviewSession::seen_remote_comments` maps a comment id
+//! to the [`body_fingerprint`] it had when it was marked seen.
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+
+/// Fingerprint of a remote comment body for the seen map. An in-place edit
+/// (a bot rewriting its walkthrough, say) changes it, so the comment reads as
+/// new again; forges need not report an edit time for this to work.
+pub fn body_fingerprint(body: &str) -> String {
+    let mut hasher = crate::hash::Fnv1aHasher::new();
+    hasher.write(body.as_bytes());
+    format!("{:016x}", hasher.finish())
+}
 
 /// Which side of the diff a remote comment anchors to.
 ///
