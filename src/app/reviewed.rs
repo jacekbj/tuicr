@@ -125,6 +125,17 @@ impl App {
     /// event loop can perform the terminal handoff.
     /// Invalid focus states are reported through the status bar instead.
     pub fn queue_editor_for_focused_item(&mut self) {
+        self.queue_editor_in(None);
+    }
+
+    /// Like [`Self::queue_editor_for_focused_item`], but the editor opens in
+    /// a new pane beside tuicr's instead of taking over its terminal.
+    pub fn queue_editor_in_split(&mut self, split: PaneSplit) {
+        self.queue_editor_in(Some(split));
+    }
+
+    fn queue_editor_in(&mut self, split: Option<PaneSplit>) {
+        self.pending_editor_split = split;
         match self.focused_panel {
             FocusedPanel::FileList => match self.get_selected_tree_item() {
                 Some(FileTreeItem::File { file_idx, .. }) => {

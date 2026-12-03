@@ -206,6 +206,88 @@ fn editor_target_uses_diff_cursor_line() {
     assert_eq!(target.line, Some(2));
 }
 
+/// A review of `main.rs` under `dir` with the diff cursor on new-side line 2.
+fn app_on_line_two(dir: &std::path::Path) -> App {
+    fs::write(dir.join("main.rs"), "line 1\nline 2\nline 3\n").expect("write file");
+    let mut app = app_with_root(dir.to_path_buf(), vec![file("main.rs", vec![hunk(1, 3)])]);
+    app.focused_panel = FocusedPanel::Diff;
+    app.diff_state.cursor_line = app
+        .line_annotations
+        .iter()
+        .position(|annotation| {
+            matches!(
+                annotation,
+                AnnotatedLine::DiffLine {
+                    new_lineno: Some(2),
+                    ..
+                }
+            )
+        })
+        .expect("diff line annotation");
+    app
+}
+
+#[test]
+fn leader_split_keys_open_the_cursor_line_in_a_pane() {
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    for (key, split) in [('v', PaneSplit::Right), ('x', PaneSplit::Down)] {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut app = app_on_line_two(dir.path());
+
+        for c in [';', key] {
+            crate::handler::handle_key(
+                &mut app,
+                KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE),
+            );
+        }
+
+        let target = app
+            .take_pending_editor_target()
+            .expect(";{key} editor target");
+        assert_eq!(target.path, dir.path().join("main.rs"), ";{key}");
+        assert_eq!(target.line, Some(2), ";{key}");
+        assert_eq!(app.pending_editor_split, Some(split), ";{key}");
+    }
+}
+
+#[test]
+fn split_commands_open_the_cursor_line_in_a_pane() {
+    for (command, split) in [
+        ("vsplit", PaneSplit::Right),
+        ("vs", PaneSplit::Right),
+        ("split", PaneSplit::Down),
+        ("sp", PaneSplit::Down),
+    ] {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut app = app_on_line_two(dir.path());
+        app.enter_command_mode();
+        app.command_buffer = command.to_string();
+
+        crate::handler::handle_command_action(&mut app, crate::input::Action::SubmitInput);
+
+        let target = app
+            .take_pending_editor_target()
+            .expect(":{command} editor target");
+        assert_eq!(target.line, Some(2), ":{command}");
+        assert_eq!(app.pending_editor_split, Some(split), ":{command}");
+    }
+}
+
+/// A split asked for earlier must not stick to the next plain `e`.
+#[test]
+fn plain_edit_after_a_split_opens_in_place() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut app = app_on_line_two(dir.path());
+    app.queue_editor_in_split(PaneSplit::Right);
+    app.take_pending_editor_target()
+        .expect("split editor target");
+
+    app.queue_editor_for_focused_item();
+
+    assert!(app.take_pending_editor_target().is_some());
+    assert_eq!(app.pending_editor_split, None);
+}
+
 #[test]
 fn editor_target_warns_for_missing_local_file() {
     let dir = tempfile::tempdir().expect("tempdir");
