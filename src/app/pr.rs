@@ -1425,16 +1425,41 @@ impl App {
 
     /// Update the per-session remote comments visibility and repaint.
     /// Returns `true` if the visibility actually changed.
+    ///
+    /// Restating the visibility also drops a thread a summary jump drew
+    /// against it, so the diff shows exactly what was asked for.
     pub fn set_remote_comments_visibility(
         &mut self,
         visibility: crate::forge::remote_comments::PrCommentsVisibility,
     ) -> bool {
+        let dropped_reveal = self.revealed_remote_thread.take().is_some();
         if self.session.remote_comments_visibility == visibility {
+            if dropped_reveal {
+                self.rebuild_annotations();
+            }
             return false;
         }
         self.session.remote_comments_visibility = visibility;
         self.rebuild_annotations();
         true
+    }
+
+    /// Whether a remote thread renders, and if so whether muted: `:comments`
+    /// decides, except that the thread a summary jump revealed always draws
+    /// (muted only when resolved). Every renderer, annotation builder, row
+    /// count and navigator asks this, never `render_decision` directly, so
+    /// they agree on which rows exist.
+    pub fn remote_thread_render_decision(
+        &self,
+        thread: &crate::forge::remote_comments::RemoteReviewThread,
+    ) -> Option<bool> {
+        self.session
+            .remote_comments_visibility
+            .render_decision(thread)
+            .or_else(|| {
+                (self.revealed_remote_thread.as_deref() == Some(thread.id.as_str()))
+                    .then_some(thread.is_resolved)
+            })
     }
 
     /// Seed a fresh PR session with the configured `pr_comments_visibility`

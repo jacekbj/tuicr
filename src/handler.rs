@@ -222,12 +222,16 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> bool {
     }
 
     let previous_mode = app.input_mode;
+    // Switching the summary's scope replaces the list that queued `j`/`Enter`
+    // read, so the summary is drawn first, as when it opens.
+    let toggles_summary_scope =
+        previous_mode == InputMode::Summary && action == Action::SummaryToggleScope;
     dispatch_action(app, Invocation::new(action, count));
     if previous_mode != InputMode::Summary && app.input_mode == InputMode::Summary {
         // Summary identities are populated by rendering before queued input.
         return true;
     }
-    false
+    toggles_summary_scope
 }
 
 /// Handle a comment-mode key while vim is active: app-level keys keep their
@@ -1089,7 +1093,7 @@ pub fn handle_help_action(app: &mut App, action: Action) {
     }
 }
 
-/// Handle selection, scrolling, activation, and dismissal in the pending-comments summary view.
+/// Handle selection, scrolling, scope, activation, and dismissal in the comments summary view.
 pub fn handle_summary_action(app: &mut App, action: Action) {
     match action {
         Action::CursorDown(n) => app.summary_select_down(n),
@@ -1120,10 +1124,13 @@ pub fn handle_summary_action(app: &mut App, action: Action) {
             }
         }
         Action::DeleteComment => {
-            if !app.delete_selected_summary_comment() {
+            if app.summary_selection_is_read_only() {
+                app.set_warning("Remote and submitted comments are read-only");
+            } else if !app.delete_selected_summary_comment() {
                 app.set_warning("Selected comment is no longer editable or available");
             }
         }
+        Action::SummaryToggleScope => app.toggle_summary_scope(),
         Action::ExitMode => app.exit_summary_mode(),
         Action::Quit => app.should_quit = true,
         _ => {}

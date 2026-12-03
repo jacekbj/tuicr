@@ -48,10 +48,17 @@ impl App {
     /// and "how much am I reviewing" stop being the same question once
     /// reviewed files can be hidden: counting a hidden reviewed file as
     /// not-shown would collapse the progress fraction to `0/n`.
+    ///
+    /// A file revealed by a summary jump (`revealed_reviewed_file`) passes
+    /// whatever hides it, so the jump lands on drawn rows without turning
+    /// `show_reviewed` back on or clearing a pattern.
     pub fn file_passes_filter(&self, file: &DiffFile) -> bool {
+        let path = file.display_path();
+        if self.revealed_reviewed_file.as_ref() == Some(path) {
+            return true;
+        }
         self.file_matches_patterns(file)
-            && (self.file_filter.show_reviewed
-                || !self.session.is_file_reviewed(file.display_path()))
+            && (self.file_filter.show_reviewed || !self.session.is_file_reviewed(path))
     }
 
     /// `file_passes_filter` by index, for the loops that only carry an index.

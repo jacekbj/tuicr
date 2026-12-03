@@ -56,7 +56,9 @@ review body. Comments on a commit message cannot be posted inline, so they go in
 ## Existing comments
 
 Unresolved review threads from GitHub show inline in the diff. `:comments all` also shows
-resolved and outdated threads, `:comments hide` hides them. Set `show_pr_comments = false` to skip
+resolved and outdated threads, `:comments hide` hides them. `:summary` then `a` lists every thread whatever
+`:comments` shows, along with review summaries and PR conversation comments, and `Enter` jumps to any of them
+([KEYBINDINGS.md](KEYBINDINGS.md)). Set `show_pr_comments = false` to skip
 fetching PR conversation comments, and `show_pr_checks = true` to show CI check rollups
 ([CONFIG.md](CONFIG.md#options)). A copied review (`y`) lists unresolved threads under
 `## Existing GitHub Comments`.

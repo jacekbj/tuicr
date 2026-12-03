@@ -586,19 +586,13 @@ impl App {
                 .filter(|comment| Self::comment_visible_with(comment, commit_set.as_ref()))
                 .count();
         }
-        let visibility = self.session.remote_comments_visibility;
-        if !self.forge_review_threads.is_empty()
-            && !matches!(
-                visibility,
-                crate::forge::remote_comments::PrCommentsVisibility::Hide
-            )
-        {
+        if !self.forge_review_threads.is_empty() {
             let path = path.to_string_lossy();
             count += self
                 .forge_review_threads
                 .iter()
                 .filter(|thread| thread.path == *path)
-                .filter(|thread| visibility.render_decision(thread).is_some())
+                .filter(|thread| self.remote_thread_render_decision(thread).is_some())
                 .count();
         }
         count

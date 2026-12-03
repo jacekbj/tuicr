@@ -60,11 +60,7 @@ pub(crate) fn annotation_row_height(app: &App, idx: usize) -> usize {
             .forge_review_threads
             .get(*thread_idx)
             .and_then(|thread| {
-                let muted = app
-                    .session
-                    .remote_comments_visibility
-                    .render_decision(thread)
-                    .unwrap_or(false);
+                let muted = app.remote_thread_render_decision(thread).unwrap_or(false);
                 let row = repeated_annotation_row(app, idx, annotation);
                 comment_panel::format_remote_thread_lines(
                     &app.theme,

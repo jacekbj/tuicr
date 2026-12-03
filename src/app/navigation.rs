@@ -1148,18 +1148,15 @@ impl App {
         // Review-level remote threads (line: None) — must mirror the filter
         // in `rebuild_annotations` or scroll offsets fall out of sync.
         {
-            use crate::forge::remote_comments::{PrCommentsVisibility, thread_display_lines};
-            let visibility = self.session.remote_comments_visibility;
-            if !matches!(visibility, PrCommentsVisibility::Hide) {
-                for thread in &self.forge_review_threads {
-                    if thread.line.is_some() {
-                        continue;
-                    }
-                    if visibility.render_decision(thread).is_none() {
-                        continue;
-                    }
-                    height += thread_display_lines(thread);
+            use crate::forge::remote_comments::thread_display_lines;
+            for thread in &self.forge_review_threads {
+                if thread.line.is_some() {
+                    continue;
                 }
+                if self.remote_thread_render_decision(thread).is_none() {
+                    continue;
+                }
+                height += thread_display_lines(thread);
             }
         }
         if self.input_mode == InputMode::Comment
@@ -1214,12 +1211,11 @@ impl App {
             use crate::forge::remote_comments::{RemoteCommentSide, thread_display_lines};
             let mut map: HashMap<(u32, LineSide), usize> = HashMap::new();
             let path_str = path.to_string_lossy();
-            let visibility = self.session.remote_comments_visibility;
             for thread in &self.forge_review_threads {
                 if thread.path != *path_str {
                     continue;
                 }
-                if visibility.render_decision(thread).is_none() {
+                if self.remote_thread_render_decision(thread).is_none() {
                     continue;
                 }
                 let Some(line) = thread.line else { continue };

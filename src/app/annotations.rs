@@ -138,24 +138,11 @@ impl App {
         }
 
         // Emit annotation entries for remote review-level threads (line: None).
-        {
-            use crate::forge::remote_comments::PrCommentsVisibility;
-            let visibility = self.session.remote_comments_visibility;
-            if !matches!(visibility, PrCommentsVisibility::Hide) {
-                for (thread_idx, thread) in self.forge_review_threads.iter().enumerate() {
-                    if thread.line.is_some() {
-                        continue;
-                    }
-                    let Some(_muted) = visibility.render_decision(thread) else {
-                        continue;
-                    };
-                    Self::push_remote_thread_annotations(
-                        &mut self.line_annotations,
-                        thread_idx,
-                        thread,
-                    );
-                }
+        for (thread_idx, thread) in self.forge_review_threads.iter().enumerate() {
+            if thread.line.is_some() || self.remote_thread_render_decision(thread).is_none() {
+                continue;
             }
+            Self::push_remote_thread_annotations(&mut self.line_annotations, thread_idx, thread);
         }
 
         if let Some(info) = &self.pr_info
@@ -485,10 +472,8 @@ impl App {
             String,
             std::collections::HashMap<(u32, LineSide), Vec<usize>>,
         > = std::collections::HashMap::new();
-        let visibility = self.session.remote_comments_visibility;
-
         for (thread_idx, thread) in self.forge_review_threads.iter().enumerate() {
-            if visibility.render_decision(thread).is_none() {
+            if self.remote_thread_render_decision(thread).is_none() {
                 continue;
             }
             let Some(line) = thread.line else { continue };
@@ -520,10 +505,8 @@ impl App {
     /// both renderers, so a thread renders exactly once: both views anchor
     /// old-side threads on every row with an old line number.
     pub(crate) fn remote_threads_outside_hunks(&self, file: &DiffFile) -> Vec<usize> {
-        use crate::forge::remote_comments::{PrCommentsVisibility, RemoteCommentSide};
-        let visibility = self.session.remote_comments_visibility;
-        if matches!(visibility, PrCommentsVisibility::Hide) || self.forge_review_threads.is_empty()
-        {
+        use crate::forge::remote_comments::RemoteCommentSide;
+        if self.forge_review_threads.is_empty() {
             return Vec::new();
         }
         let path = file.display_path().to_string_lossy();
@@ -540,7 +523,7 @@ impl App {
             .iter()
             .enumerate()
             .filter(|(_, thread)| thread.path == *path)
-            .filter(|(_, thread)| visibility.render_decision(thread).is_some())
+            .filter(|(_, thread)| self.remote_thread_render_decision(thread).is_some())
             .filter(|(_, thread)| thread.line.is_some_and(|line| !has_row(line, thread.side)))
             .map(|(thread_idx, _)| thread_idx)
             .collect()

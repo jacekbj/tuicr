@@ -94,6 +94,8 @@ pub enum Action {
     ClearComments,
     MessageDetails,
     Summary,
+    /// Summary view: switch between pending drafts and every comment (`a`).
+    SummaryToggleScope,
     ThemePicker,
     /// Open the file picker popup (`<leader>p`).
     FilePicker,
@@ -499,6 +501,7 @@ pub const ACTIONS: &[ActionSpec] = &[
     spec(A::SubmitRequestChanges, "submit-request-changes", Ignore, "Submit a REQUEST_CHANGES review").cmd(&["submit request-changes"]),
     spec(A::SubmitDraft, "submit-draft", Ignore, "Push a pending (draft) review").cmd(&["submit draft"]),
     spec(A::Summary, "summary", Ignore, "List pending comments").cmd(&["summary"]),
+    spec(A::SummaryToggleScope, "toggle-summary-scope", Ignore, "Switch the summary between pending and all comments"),
     spec(A::ThemePicker, "theme-picker", Ignore, "Pick a theme").cmd(&["theme"]),
     spec(A::CommentsUnresolved, "comments-unresolved", Ignore, "Show unresolved remote comments (PR mode)").cmd(&["comments unresolved"]),
     spec(A::CommentsAll, "comments-all", Ignore, "Show all remote comments, resolved and outdated included (PR mode)").cmd(&["comments all"]),
