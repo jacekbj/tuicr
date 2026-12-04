@@ -9,7 +9,7 @@ Each entry says what changed, how to use it, and where it landed.
 
 ## 2026-12-03: `[` / `]` jump to hunks still to review
 
-Not merged yet (branch `feat/unreviewed-hunk-nav`).
+Merged into `main` directly, without a PR.
 
 - Upstream's `[` / `]` stop on every hunk, including those already marked with
   `R` and those in reviewed files.
@@ -30,7 +30,7 @@ Not merged yet (branch `feat/unreviewed-hunk-nav`).
 
 ## 2026-12-03: A file with every hunk marked reads reviewed
 
-Not merged yet (branch `feat/unreviewed-hunk-nav`).
+Merged into `main` directly, without a PR.
 
 - Upstream kept a file unchecked in the tree, expanded and uncounted in
   `Files · x/N` however many of its hunks were marked with `R`; only `r`
@@ -56,7 +56,7 @@ Not merged yet (branch `feat/unreviewed-hunk-nav`).
 
 ## 2026-12-03: File reviewed marks cover only the diff on screen
 
-Not merged yet (branch `fix/per-view-file-reviewed`).
+Merged into `main` directly, without a PR.
 
 - Upstream keeps one reviewed flag per file for the whole review, so in a
   commit-by-commit pass a file marked in one commit stayed reviewed (and
