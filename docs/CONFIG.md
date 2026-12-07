@@ -84,6 +84,9 @@ comment_types = [
 # Fold or hide PR comments by author (top level, so before the first [section]).
 comment_authors = { coderabbitai = "collapse", "sonarcloud[bot]" = "hide" }
 
+# Copy these rows to a "Pinned" section at the top of the ? help (top level too).
+help_pinned = ["za", "zR/zM", "<leader>v", { key = "Space", section = "File Tree" }, { key = "gx", desc = "my note" }]
+
 [ignore_whitespace_overrides] # only used with ignore_whitespace = "auto"
 rs = false                    # keep Rust whitespace changes
 custom = true                 # ignore whitespace in *.custom files
@@ -136,6 +139,7 @@ count = true
 | `mouse`                    | `true`       | Wheel scrolling, clicks, and drag-to-select.                                                                                                               |
 | `mouse_scroll_lines`       | `3`          | Lines scrolled per mouse wheel tick in the diff, file list, comment list, help, and summary views; the commit list moves its cursor this many rows. Must be between 1 and 100; other values are ignored with a startup warning. |
 | `leader`                   | `;`          | Single-character prefix for panel focus, sidebar toggles, and review-comment shortcuts. Invalid multi-character values are ignored with a startup warning. |
+| `help_pinned`              | (none)       | Help rows to copy into a `Pinned` section at the top of the `?` help panel, in this order. Each element is a row's key (`"za"`, `"<leader>v"`), `{ key, section }` to pick the row from one help section, or `{ key, desc }` for a custom row. The rows also stay in their own sections. An entry that matches no help row is skipped with a startup warning. See [Pinned help rows](#pinned-help-rows). |
 | `editor`                   | `$EDITOR`    | Editor command for the `e` / `:edit` handoff, split with shell-like quoting rules (e.g. `"code -w"`). Falls back to `$EDITOR`, then `vi`. |
 | `comment_vim`              | `false`      | Vim modal editing in the comment box; toggle at runtime with `:vim`. When off, default emacs/readline bindings.                                            |
 | `q_quits`                  | `false`      | Restore bare `q` as a quit key in review modes. `:q`, `ZZ`, and `ZQ` work regardless of this setting.                                                     |
@@ -527,6 +531,48 @@ join more directories. Opening or closing a joined row affects the whole chain;
 expand-all, collapse-all, and full-path search continue to work. Long labels use
 the existing horizontal scrolling. The default is `false`; there is no runtime
 toggle.
+
+## Pinned help rows
+
+The `?` help panel is long. `help_pinned` copies the rows you look up most to a
+`Pinned` section it opens with:
+
+```toml
+help_pinned = [
+  "za",                                          # finds the za/zo/zc row
+  "zR/zM",                                       # a whole key works too
+  "<leader>v",                                   # the configured leader, e.g. ;v
+  ":summary",
+  { key = "Space", section = "File Tree" },      # Space as the file tree uses it
+  { key = "gx", desc = "my note: open links from the PR page" },
+]
+```
+
+Each element is one of:
+
+- **a string**, the key as the help shows it in its left column. `<leader>`
+  stands for the configured leader (the leader character itself works too,
+  including a space leader: with `leader = " "`, `" v"` is the leader `v` row,
+  which the help shows as `␣v`). An exact match on the whole key comes first,
+  and it is case-sensitive (`zR` and `zr` differ). Failing that, one part of a
+  `/`-joined key matches: `za` finds
+  `za/zo/zc`, `zM` finds `zR/zM`. The first matching row in help order wins.
+- **`{ key, section }`**, for a key that several sections use (`Space`,
+  `Enter`, `j/k`): only rows under a section whose title starts with `section`
+  (ignoring case) match, so `"File Tree"` and `"file tree"` both work.
+- **`{ key, desc }`**, a custom row the help does not have, drawn as written.
+  Use it for a note to yourself; it is not checked against the help.
+
+Pinned rows are copies: each one also stays in its own section, unchanged, and
+the rest of the help is exactly as without pins. A copy shows the same
+description as the original, its section dimmed after it (`· File Tree`), and
+the pinned keys share one column. `/` in the help finds both the copy and the
+original. Rows are drawn in config order and a row pinned twice is drawn once.
+
+An entry that matches no help row, or an element that is neither a string nor
+a table with a `key`, is skipped with a startup warning; the rest of the list
+still applies. Leaving the key out or setting `help_pinned = []` draws no
+`Pinned` section.
 
 ## Home Manager
 

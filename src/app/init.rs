@@ -678,6 +678,7 @@ impl App {
             up_released_since_arm: false,
             cursor_line_highlight: true,
             leader_key: crate::config::DEFAULT_LEADER_KEY,
+            help_pinned: Vec::new(),
             scroll_offset: 0,
             hunk_jump_align: HunkJumpAlign::Visible,
             mouse_scroll_lines: crate::config::DEFAULT_MOUSE_SCROLL_LINES,

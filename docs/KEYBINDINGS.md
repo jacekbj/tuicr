@@ -73,7 +73,9 @@ still repeat that search. File-tree and help `/` searches remain text searches.
 
 ## Help
 
-Press `?` to open help.
+Press `?` to open help. With `help_pinned` set, it opens with a `Pinned`
+section holding copies of the rows you chose; the rows also stay in their own
+sections. See [Pinned help rows](CONFIG.md#pinned-help-rows).
 
 | Key | Action |
 |-----|--------|

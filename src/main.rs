@@ -459,6 +459,10 @@ fn main() -> anyhow::Result<()> {
         app.clipboard_command = cfg.clipboard_command.clone();
         app.apply_generated_config(&cfg.generated.clone().unwrap_or_default());
         app.apply_comment_authors_config(cfg.resolved_comment_authors());
+        // Checked against the help as drawn (leader, terminal wording), so
+        // after those are set; entries that match no row are skipped.
+        app.help_pinned = cfg.help_pinned.clone().unwrap_or_default();
+        startup_warnings.extend(ui::help_popup::help_pinned_warnings(&app));
         if cfg.cursor_line == Some(false) {
             app.cursor_line_highlight = false;
         }

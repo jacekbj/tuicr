@@ -7,6 +7,36 @@ don't conflict with it.
 
 Each entry says what changed, how to use it, and where it landed.
 
+## 2026-12-07: Pinned shortcuts at the top of the help panel
+
+Merged into `main` directly, without a PR.
+
+- The `?` help is long, so the few rows you keep looking up are a scroll or a
+  search away. A new `help_pinned` config array copies chosen rows to a
+  `Pinned` section the help opens with, in config order.
+- An element is a row's key as the help shows it (`"za"`, `"zR/zM"`,
+  `":summary"`, `"<leader>v"`, `<leader>` standing for the configured leader;
+  the leader character itself works too, a space leader included: `" v"`),
+  `{ key, section }` to take the row from one section when several share the
+  key (`{ key = "Space", section = "File Tree" }`, the section matched by its
+  title's start, ignoring case), or `{ key, desc }` for a custom row the help
+  does not have. Keys match exactly and case-sensitively first, then on one
+  part of a `/`-joined key (`za` finds `za/zo/zc`); the first row in help
+  order wins.
+- Pinned rows are copies: the original stays in its own section and the rest
+  of the help is unchanged. A copy reuses the original description, lines its
+  key up with the other pinned keys and names its section, dimmed
+  (`· File Tree`). `/`, `n` / `N`, scrolling and panning cover the `Pinned`
+  section, so a search finds the copy and the original. A row pinned twice is
+  drawn once.
+- An entry that matches no help row, or an element that is not a string or a
+  table with a `key`, is skipped with a startup warning; the rest still
+  applies. Unset or empty, the help is exactly as before.
+- Docs: `docs/CONFIG.md` (option, `Pinned help rows` section, full example),
+  `docs/KEYBINDINGS.md`. Tests: e2e `help/pinned_rows_open_the_help` (new);
+  unit tests in `src/ui/help_pinned.rs`, `src/ui/help_popup.rs` and
+  `src/config/mod.rs`.
+
 ## 2026-12-04: Collapse or hide noisy bot PR comments
 
 Merged into `main` directly, without a PR.

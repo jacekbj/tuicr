@@ -9,7 +9,8 @@ use ratatui::{
 use unicode_width::UnicodeWidthStr;
 
 use crate::app::App;
-use crate::ui::styles;
+use crate::config::HelpPin;
+use crate::ui::{help_pinned, styles};
 
 pub fn render_message_details(frame: &mut Frame, app: &mut App) {
     let Some(message) = app.message.as_ref() else {
@@ -69,7 +70,7 @@ pub fn render_message_details(frame: &mut Frame, app: &mut App) {
 /// A whitespace leader (`leader = " "`) is a valid config value but renders as a
 /// blank in the help text, so substitute a visible glyph. The substitute must be
 /// exactly one display column wide: the help lines pad each chord to a fixed width.
-fn leader_display(leader: char) -> char {
+pub(crate) fn leader_display(leader: char) -> char {
     if leader.is_whitespace() {
         '\u{2423}'
     } else {
@@ -101,28 +102,16 @@ fn comment_mode_row(key: &str, description: &str) -> Line<'static> {
     ])
 }
 
-pub fn render_help(frame: &mut Frame, app: &mut App) {
-    let theme = &app.theme;
-    let leader = leader_display(app.leader_key);
-    // Center over the diff pane (matches the submit-modal anchoring) so the
-    // file list doesn't tug the popup's visual centre off to one side. Fall
-    // back to the full frame when no diff area is laid out yet.
-    let anchor = app.diff_area.unwrap_or(frame.area());
-    let area = centered_rect(80, 90, anchor);
-
-    // Clear the area behind the popup
-    frame.render_widget(Clear, area);
-
-    let block = Block::default()
-        .title(" Help (j/k scroll, h/l pan, / search) - Press ? or Esc to close ")
-        .borders(Borders::ALL)
-        .style(styles::popup_style(theme))
-        .border_style(styles::border_style(theme, true));
-
-    let inner = block.inner(area);
-    frame.render_widget(block, area);
-
-    let help_text = vec![
+/// The whole help panel text without the `Pinned` section, as drawn for
+/// this leader and terminal. Pure, so startup can check `help_pinned`
+/// against exactly what the panel will show.
+pub(crate) fn help_lines(
+    leader_key: char,
+    supports_keyboard_enhancement: bool,
+    comment_vim_enabled: bool,
+) -> Vec<Line<'static>> {
+    let leader = leader_display(leader_key);
+    vec![
         Line::from(Span::styled(
             "Navigation",
             Style::default().add_modifier(Modifier::BOLD | Modifier::UNDERLINED),
@@ -341,7 +330,7 @@ pub fn render_help(frame: &mut Frame, app: &mut App) {
             "  One file at a time. }/{ switch files, ]/[ walk across unreviewed hunks. Default in `--all-files`.",
         )),
         Line::from(Span::raw(single_file_edge_help(
-            app.supports_keyboard_enhancement,
+            supports_keyboard_enhancement,
         ))),
         Line::from(""),
         Line::from(Span::styled(
@@ -819,7 +808,7 @@ pub fn render_help(frame: &mut Frame, app: &mut App) {
         comment_mode_row("Esc/Ctrl-C", "Cancel"),
         comment_mode_row(
             "comment_vim",
-            if app.comment_vim_enabled {
+            if comment_vim_enabled {
                 "Vim ON (i/a:insert Esc:normal hjkl dd/ciw/x u; A-Enter:save A-Esc:discard :w/:q)"
             } else {
                 "Set comment_vim=true (or :vim) for vim modal editing"
@@ -1269,7 +1258,85 @@ pub fn render_help(frame: &mut Frame, app: &mut App) {
             ),
             Span::raw("Toggle this help"),
         ]),
-    ];
+    ]
+}
+
+/// `help` with the `Pinned` section for `pins` above it. With no pin that
+/// applies, `help` comes back unchanged.
+fn with_pinned(
+    help: Vec<Line<'static>>,
+    pins: &[HelpPin],
+    leader_key: char,
+    source_style: Style,
+) -> Vec<Line<'static>> {
+    let mut lines = help_pinned::pinned_section(pins, &help, leader_key, source_style);
+    if lines.is_empty() {
+        return help;
+    }
+    lines.extend(help);
+    lines
+}
+
+/// Every line the help panel draws for `app`, the `Pinned` section first.
+fn help_text_for(app: &App) -> Vec<Line<'static>> {
+    let help = help_lines(
+        app.leader_key,
+        app.supports_keyboard_enhancement,
+        app.comment_vim_enabled,
+    );
+    with_pinned(
+        help,
+        &app.help_pinned,
+        app.leader_key,
+        styles::dim_style(&app.theme),
+    )
+}
+
+/// Startup warnings for `help_pinned` entries that match no help row, one
+/// per entry. Such entries are skipped when the help is drawn.
+pub fn help_pinned_warnings(app: &App) -> Vec<String> {
+    let help = help_lines(
+        app.leader_key,
+        app.supports_keyboard_enhancement,
+        app.comment_vim_enabled,
+    );
+    help_pinned::unmatched_pins(&app.help_pinned, &help, app.leader_key)
+        .into_iter()
+        .map(|pin| {
+            let section = pin
+                .section
+                .as_deref()
+                .map(|section| format!(" in section \"{section}\""))
+                .unwrap_or_default();
+            format!(
+                "Warning: Config key 'help_pinned' entry \"{}\"{section} matches no help row; ignoring",
+                pin.key
+            )
+        })
+        .collect()
+}
+
+pub fn render_help(frame: &mut Frame, app: &mut App) {
+    let theme = &app.theme;
+    // Center over the diff pane (matches the submit-modal anchoring) so the
+    // file list doesn't tug the popup's visual centre off to one side. Fall
+    // back to the full frame when no diff area is laid out yet.
+    let anchor = app.diff_area.unwrap_or(frame.area());
+    let area = centered_rect(80, 90, anchor);
+
+    // Clear the area behind the popup
+    frame.render_widget(Clear, area);
+
+    let block = Block::default()
+        .title(" Help (j/k scroll, h/l pan, / search) - Press ? or Esc to close ")
+        .borders(Borders::ALL)
+        .style(styles::popup_style(theme))
+        .border_style(styles::border_style(theme, true));
+
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+
+    let help_text = help_text_for(app);
 
     // Update help state with total lines and viewport height
     let total_lines = help_text.len();
@@ -1435,14 +1502,13 @@ mod tests {
         assert!(description_columns.iter().all(|&column| column == 31));
     }
 
-    #[test]
-    fn should_clamp_scroll_offset_when_a_resize_grows_the_viewport() {
+    /// An App on an empty working tree with the help open.
+    fn help_app() -> App {
         use crate::app::{DiffSource, InputMode};
         use crate::error::{Result, TuicrError};
         use crate::model::{DiffFile, DiffLine, FileStatus, ReviewSession, SessionDiffSource};
         use crate::syntax::SyntaxHighlighter;
         use crate::vcs::traits::{VcsBackend, VcsChangeStatus, VcsInfo, VcsType};
-        use ratatui::{Terminal, backend::TestBackend};
         use std::path::{Path, PathBuf};
 
         struct Stub(VcsInfo);
@@ -1474,7 +1540,6 @@ mod tests {
             }
         }
 
-        // given a help popup scrolled to the bottom of a short terminal
         let info = VcsInfo {
             root_path: PathBuf::from("/tmp"),
             head_commit: "abcdef0123".to_string(),
@@ -1487,7 +1552,7 @@ mod tests {
             info.branch_name.clone(),
             SessionDiffSource::WorkingTree,
         );
-        let mut app = App::build(
+        App::build(
             Box::new(Stub(info.clone())),
             info,
             crate::theme::Theme::dark(),
@@ -1501,7 +1566,15 @@ mod tests {
             None,
             None,
         )
-        .expect("build app");
+        .expect("build app")
+    }
+
+    #[test]
+    fn should_clamp_scroll_offset_when_a_resize_grows_the_viewport() {
+        use ratatui::{Terminal, backend::TestBackend};
+
+        // given a help popup scrolled to the bottom of a short terminal
+        let mut app = help_app();
         let mut small = Terminal::new(TestBackend::new(120, 24)).unwrap();
         small.draw(|f| render_help(f, &mut app)).unwrap();
         app.help_state.scroll_offset = usize::MAX / 2;
@@ -1514,5 +1587,233 @@ mod tests {
         // then the offset is at most the new maximum
         let max = app.help_state.total_lines - app.help_state.viewport_height;
         assert_eq!(app.help_state.scroll_offset, max);
+    }
+
+    fn line_text(line: &Line) -> String {
+        line.spans
+            .iter()
+            .map(|span| span.content.as_ref())
+            .collect()
+    }
+
+    fn unpinned_help(app: &App) -> Vec<Line<'static>> {
+        help_lines(
+            app.leader_key,
+            app.supports_keyboard_enhancement,
+            app.comment_vim_enabled,
+        )
+    }
+
+    fn section_pin(key: &str, section: &str) -> HelpPin {
+        HelpPin {
+            key: key.to_string(),
+            section: Some(section.to_string()),
+            desc: None,
+        }
+    }
+
+    /// The header of the section line `index` of `lines` sits in.
+    fn section_of(lines: &[Line], index: usize) -> String {
+        lines[..index]
+            .iter()
+            .rev()
+            .find(|line| {
+                line.spans.len() == 1
+                    && line.spans[0]
+                        .style
+                        .add_modifier
+                        .contains(Modifier::UNDERLINED)
+            })
+            .map(line_text)
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn should_open_the_help_with_pinned_copies_and_leave_the_rest_unchanged() {
+        // given pins in every form, in an order unlike the help's
+        let mut app = help_app();
+        app.help_pinned = vec![
+            HelpPin::key(":summary"),
+            HelpPin::key("za"),
+            section_pin("Space", "File Tree"),
+            HelpPin::key("<leader>v"),
+            HelpPin {
+                key: "gx".to_string(),
+                section: None,
+                desc: Some("my note".to_string()),
+            },
+        ];
+
+        // when the help text is built
+        let lines = help_text_for(&app);
+
+        // then it opens with the Pinned section, rows in config order
+        let texts: Vec<String> = lines.iter().map(line_text).collect();
+        assert_eq!(texts[0], "Pinned");
+        assert_eq!(texts[1], "");
+        assert!(texts[2].starts_with("  :summary  "), "{}", texts[2]);
+        assert!(texts[2].ends_with("  · Commands"), "{}", texts[2]);
+        assert!(texts[3].starts_with("  za/zo/zc  Toggle / unfold / fold"));
+        assert!(texts[3].ends_with("  · Navigation"), "{}", texts[3]);
+        assert!(texts[4].starts_with("  Space     "), "{}", texts[4]);
+        assert!(texts[4].ends_with("  · File Tree"), "{}", texts[4]);
+        assert!(texts[5].starts_with("  ;v        "), "{}", texts[5]);
+        assert_eq!(texts[6], "  gx        my note");
+        assert_eq!(texts[7], "");
+        // and the rest is the unpinned help, line for line
+        let unpinned = unpinned_help(&app);
+        assert_eq!(&lines[8..], unpinned.as_slice());
+    }
+
+    #[test]
+    fn should_keep_a_pinned_row_in_its_original_section_too() {
+        // given the bot comment fold row pinned
+        let mut app = help_app();
+        app.help_pinned = vec![HelpPin::key("za")];
+
+        // when the help text is built
+        let lines = help_text_for(&app);
+
+        // then the row is both in Pinned and, unchanged, under Navigation
+        let hits: Vec<usize> = lines
+            .iter()
+            .enumerate()
+            .filter(|(_, line)| line_text(line).trim_start().starts_with("za/zo/zc"))
+            .map(|(index, _)| index)
+            .collect();
+        assert_eq!(hits.len(), 2, "{hits:?}");
+        assert_eq!(section_of(&lines, hits[0]), "Pinned");
+        assert_eq!(section_of(&lines, hits[1]), "Navigation");
+        let unpinned = unpinned_help(&app);
+        let original = unpinned
+            .iter()
+            .find(|line| line_text(line).trim_start().starts_with("za/zo/zc"))
+            .expect("original row");
+        assert_eq!(&lines[hits[1]], original);
+        // and the copy reuses the original description span
+        assert_eq!(lines[hits[0]].spans[1], original.spans[1]);
+    }
+
+    #[test]
+    fn should_draw_the_help_unchanged_without_pins() {
+        // given no pins, and pins that match nothing
+        let mut app = help_app();
+        let unpinned = unpinned_help(&app);
+
+        // when the help text is built
+        let without = help_text_for(&app);
+        app.help_pinned = vec![HelpPin::key("no-such-key")];
+        let unmatched = help_text_for(&app);
+
+        // then both are the plain help
+        assert_eq!(without, unpinned);
+        assert_eq!(unmatched, unpinned);
+    }
+
+    #[test]
+    fn should_find_both_the_pinned_copy_and_the_original_when_searching() {
+        use ratatui::{Terminal, backend::TestBackend};
+
+        // given the help drawn with the bot comment fold row pinned
+        let mut app = help_app();
+        app.help_pinned = vec![HelpPin::key("za")];
+        let mut terminal = Terminal::new(TestBackend::new(140, 40)).unwrap();
+        terminal.draw(|f| render_help(f, &mut app)).unwrap();
+
+        // when its description is searched, then searched again
+        app.search_buffer = "unfold / fold the bot comment".to_string();
+        assert!(app.search_in_help_from_scroll());
+        let first = app.help_state.current_match_line.expect("first match");
+        assert!(app.search_next_in_help());
+        let second = app.help_state.current_match_line.expect("second match");
+
+        // then the first hit is the pinned copy, the next the original
+        let lines = help_text_for(&app);
+        assert_eq!(app.help_state.total_lines, lines.len());
+        assert_eq!(section_of(&lines, first), "Pinned");
+        assert_eq!(section_of(&lines, second), "Navigation");
+    }
+
+    #[test]
+    fn should_accept_the_documented_pin_examples_without_warnings() {
+        // given the pins the docs show
+        let mut app = help_app();
+        app.help_pinned = vec![
+            HelpPin::key("za"),
+            HelpPin::key("zR/zM"),
+            HelpPin::key("m/M"),
+            HelpPin::key("<leader>v"),
+            HelpPin::key("Y"),
+            HelpPin::key(":summary"),
+            section_pin("Space", "File Tree"),
+            HelpPin {
+                key: "gx".to_string(),
+                section: None,
+                desc: Some("my note".to_string()),
+            },
+        ];
+
+        // when they are checked against the help
+        let warnings = help_pinned_warnings(&app);
+
+        // then every one matches
+        assert!(warnings.is_empty(), "{warnings:?}");
+    }
+
+    #[test]
+    fn should_warn_about_each_pin_that_matches_no_help_row() {
+        // given pins that match nothing, one of them only for its section
+        let mut app = help_app();
+        app.help_pinned = vec![
+            HelpPin::key("za"),
+            HelpPin::key("zq"),
+            section_pin("za", "Commands"),
+        ];
+
+        // when they are checked against the help
+        let warnings = help_pinned_warnings(&app);
+
+        // then each unmatched entry is named
+        assert_eq!(
+            warnings,
+            vec![
+                "Warning: Config key 'help_pinned' entry \"zq\" matches no help row; ignoring"
+                    .to_string(),
+                "Warning: Config key 'help_pinned' entry \"za\" in section \"Commands\" matches no help row; ignoring"
+                    .to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn should_match_pins_against_the_configured_leader() {
+        // given a custom leader and a pin written with the placeholder
+        let mut app = help_app();
+        app.leader_key = ',';
+        app.help_pinned = vec![HelpPin::key("<leader>v")];
+
+        // when the help text is built
+        let lines = help_text_for(&app);
+
+        // then the leader row is pinned with the configured leader
+        assert!(help_pinned_warnings(&app).is_empty());
+        assert!(line_text(&lines[2]).starts_with("  ,v        "));
+    }
+
+    #[test]
+    fn should_pin_the_leader_row_for_a_literal_space_leader() {
+        // given a space leader and a pin written with the literal space
+        let mut app = help_app();
+        app.leader_key = ' ';
+        app.help_pinned = vec![HelpPin::key(" v")];
+
+        // when the help text is built
+        let lines = help_text_for(&app);
+
+        // then the leader v row is pinned, not the plain v/V row, with no warning
+        assert!(help_pinned_warnings(&app).is_empty());
+        let pinned = line_text(&lines[2]);
+        assert!(pinned.starts_with("  \u{2423}v        "), "{pinned:?}");
+        assert!(!pinned.contains("visual"), "{pinned:?}");
     }
 }

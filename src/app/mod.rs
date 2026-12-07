@@ -1573,6 +1573,9 @@ pub struct App {
     pub up_released_since_arm: bool,
     pub cursor_line_highlight: bool,
     pub leader_key: char,
+    /// `help_pinned` config: rows copied into a `Pinned` section at the top
+    /// of the `?` help panel. Empty draws no such section.
+    pub help_pinned: Vec<crate::config::HelpPin>,
     pub scroll_offset: usize,
     /// Where `]`/`[` and `}`/`{` leave their target in the viewport (config
     /// `hunk_jump_align`, default `Visible`).

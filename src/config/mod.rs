@@ -342,6 +342,40 @@ pub struct AppConfig {
     /// it off. A configured table replaces the default rather than adding
     /// to it.
     pub comment_authors: Option<BTreeMap<String, AuthorDisplayMode>>,
+    /// Help rows copied into a `Pinned` section at the top of the `?` help
+    /// panel, in config order. `None` (unset) or an empty list draws no
+    /// such section.
+    pub help_pinned: Option<Vec<HelpPin>>,
+}
+
+/// One `help_pinned` element.
+///
+/// In the config it is either a string (the key of an existing help row,
+/// `<leader>` standing for the configured leader) or a table: `{ key,
+/// section }` picks the row from the named help section, `{ key, desc }`
+/// adds a custom row the help does not have.
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct HelpPin {
+    pub key: String,
+    /// Only rows under a help section whose header equals or starts with
+    /// this (ignoring case) match. Ignored for a custom row.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub section: Option<String>,
+    /// A custom row: drawn as `key` and `desc` as written, not matched
+    /// against the help.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub desc: Option<String>,
+}
+
+impl HelpPin {
+    /// A pin of the first help row with this key.
+    pub fn key(key: &str) -> Self {
+        Self {
+            key: key.to_string(),
+            ..Self::default()
+        }
+    }
 }
 
 impl AppConfig {
@@ -421,6 +455,7 @@ const KNOWN_KEYS: &[&str] = &[
     "export",
     "generated",
     "comment_authors",
+    "help_pinned",
 ];
 
 const FORGE_KNOWN_KEYS: &[&str] = &["comment_type_prefix", "comment_type_format", "pr_search"];
@@ -766,6 +801,89 @@ fn parse_comment_authors(
     (!parsed.is_empty()).then_some(parsed)
 }
 
+const HELP_PIN_KNOWN_KEYS: &[&str] = &["key", "section", "desc"];
+
+/// Parse `help_pinned`: an array of strings (row keys) and tables (`{ key,
+/// section }` or `{ key, desc }`). Bad elements are dropped with a warning
+/// and the rest still apply. Whether a key matches a help row is checked at
+/// startup against the drawn help, not here. Keys are kept as written: with
+/// a whitespace leader (`leader = " "`), a leading space is the leader, so
+/// trimming waits until the leader is known.
+fn parse_help_pinned(table: &toml::Table, warnings: &mut Vec<String>) -> Option<Vec<HelpPin>> {
+    let val = table.get("help_pinned")?;
+    let Some(items) = val.as_array() else {
+        warnings.push(
+            "Warning: Config key 'help_pinned' must be an array of strings or tables; ignoring value"
+                .to_string(),
+        );
+        return None;
+    };
+    let mut pins = Vec::new();
+    for (index, item) in items.iter().enumerate() {
+        if let Some(pin) = parse_help_pin(item, index, warnings) {
+            pins.push(pin);
+        }
+    }
+    Some(pins)
+}
+
+fn parse_help_pin(item: &Value, index: usize, warnings: &mut Vec<String>) -> Option<HelpPin> {
+    let entry = format!("help_pinned[{index}]");
+    if let Some(key) = item.as_str() {
+        if key.trim().is_empty() {
+            warnings.push(format!(
+                "Warning: Config key '{entry}' must be a non-empty key; ignoring value"
+            ));
+            return None;
+        }
+        return Some(HelpPin::key(key));
+    }
+    let Some(fields) = item.as_table() else {
+        warnings.push(format!(
+            "Warning: Config key '{entry}' must be a string or a table with 'key'; ignoring value"
+        ));
+        return None;
+    };
+    for name in fields.keys() {
+        if !HELP_PIN_KNOWN_KEYS.contains(&name.as_str()) {
+            warnings.push(format!(
+                "Warning: Unknown config key '{entry}.{name}', ignoring"
+            ));
+        }
+    }
+    let Some(key) = fields
+        .get("key")
+        .and_then(Value::as_str)
+        .filter(|key| !key.trim().is_empty())
+    else {
+        warnings.push(format!(
+            "Warning: Config key '{entry}' must have a non-empty string 'key'; ignoring value"
+        ));
+        return None;
+    };
+    let mut optional = |name: &str| -> Result<Option<String>, ()> {
+        match fields.get(name) {
+            None => Ok(None),
+            Some(value) => match value.as_str().map(str::trim) {
+                Some(text) if !text.is_empty() => Ok(Some(text.to_string())),
+                _ => {
+                    warnings.push(format!(
+                        "Warning: Config key '{entry}.{name}' must be a non-empty string; ignoring value"
+                    ));
+                    Err(())
+                }
+            },
+        }
+    };
+    let section = optional("section").ok()?;
+    let desc = optional("desc").ok()?;
+    Some(HelpPin {
+        key: key.to_string(),
+        section,
+        desc,
+    })
+}
+
 /// Read an ordered list of string values, each constrained to a set of allowed
 /// values. Order is preserved. Unknown elements are dropped with a warning; a
 /// non-array value is rejected with a warning. Returns `None` when the key is
@@ -934,6 +1052,7 @@ fn load_config_from_path(path: &Path) -> Result<ConfigLoadOutcome> {
             .get("generated")
             .and_then(|v| parse_generated(v, &mut warnings)),
         comment_authors: parse_comment_authors(table, &mut warnings),
+        help_pinned: parse_help_pinned(table, &mut warnings),
     };
 
     for key in table.keys() {
@@ -2038,6 +2157,177 @@ mod tests {
         let toml = toml::to_string(&config).expect("serialize toml");
         let back: AppConfig = toml::from_str(&toml).expect("deserialize toml");
         assert_eq!(back.comment_authors, config.comment_authors);
+    }
+
+    // help_pinned
+
+    fn help_pinned_of(outcome: &ConfigLoadOutcome) -> Option<Vec<HelpPin>> {
+        outcome.config.as_ref().expect("config").help_pinned.clone()
+    }
+
+    #[test]
+    fn should_parse_all_three_help_pinned_forms_in_order() {
+        // given a key, a key in a section and a custom row
+        let outcome = parse_config(
+            "help_pinned = [\"za\", { key = \"Space\", section = \"File Tree\" }, { key = \"gx\", desc = \"my note\" }, \"<leader>v\"]\n",
+        );
+
+        // when it is loaded
+        let pins = help_pinned_of(&outcome);
+
+        // then every element is kept, in config order
+        assert!(outcome.warnings.is_empty(), "{:?}", outcome.warnings);
+        assert_eq!(
+            pins,
+            Some(vec![
+                HelpPin::key("za"),
+                HelpPin {
+                    key: "Space".to_string(),
+                    section: Some("File Tree".to_string()),
+                    desc: None,
+                },
+                HelpPin {
+                    key: "gx".to_string(),
+                    section: None,
+                    desc: Some("my note".to_string()),
+                },
+                HelpPin::key("<leader>v"),
+            ])
+        );
+    }
+
+    #[test]
+    fn should_parse_help_pinned_from_an_array_of_tables() {
+        // given the long table form
+        let outcome =
+            parse_config("[[help_pinned]]\nkey = \"Enter\"\nsection = \"Comment Navigator\"\n");
+
+        // when it is loaded
+        let pins = help_pinned_of(&outcome);
+
+        // then the entry is read like an inline table
+        assert!(outcome.warnings.is_empty(), "{:?}", outcome.warnings);
+        assert_eq!(
+            pins,
+            Some(vec![HelpPin {
+                key: "Enter".to_string(),
+                section: Some("Comment Navigator".to_string()),
+                desc: None,
+            }])
+        );
+    }
+
+    #[test]
+    fn should_leave_help_pinned_unset_when_absent_and_keep_an_empty_list() {
+        // given no help_pinned, and an empty one
+        // when they are loaded
+        let unset = parse_config("theme = \"dark\"\n");
+        let empty = parse_config("help_pinned = []\n");
+
+        // then neither pins anything nor warns
+        assert_eq!(help_pinned_of(&unset), None);
+        assert_eq!(help_pinned_of(&empty), Some(Vec::new()));
+        assert!(empty.warnings.is_empty(), "{:?}", empty.warnings);
+    }
+
+    #[test]
+    fn should_warn_and_skip_invalid_help_pinned_elements() {
+        // given valid elements around invalid ones
+        let outcome = parse_config(
+            "help_pinned = [\"za\", 3, { section = \"File Tree\" }, \"  \", { key = \"m\", section = 1 }, { key = \"Y\", note = \"x\" }, \":summary\"]\n",
+        );
+
+        // when it is loaded
+        let pins = help_pinned_of(&outcome);
+
+        // then each bad element is named and dropped, the rest applies
+        assert_eq!(
+            outcome.warnings,
+            vec![
+                "Warning: Config key 'help_pinned[1]' must be a string or a table with 'key'; ignoring value".to_string(),
+                "Warning: Config key 'help_pinned[2]' must have a non-empty string 'key'; ignoring value".to_string(),
+                "Warning: Config key 'help_pinned[3]' must be a non-empty key; ignoring value".to_string(),
+                "Warning: Config key 'help_pinned[4].section' must be a non-empty string; ignoring value".to_string(),
+                "Warning: Unknown config key 'help_pinned[5].note', ignoring".to_string(),
+            ]
+        );
+        assert_eq!(
+            pins,
+            Some(vec![
+                HelpPin::key("za"),
+                HelpPin::key("Y"),
+                HelpPin::key(":summary"),
+            ])
+        );
+    }
+
+    #[test]
+    fn should_keep_help_pinned_keys_as_written() {
+        // given keys with surrounding whitespace, which a whitespace leader
+        // makes meaningful
+        let outcome =
+            parse_config("help_pinned = [\" v\", { key = \"\\tc \", section = \"Review\" }]\n");
+
+        // when parsed
+        let pins = help_pinned_of(&outcome);
+
+        // then the keys are not trimmed (matching trims once the leader is known)
+        assert!(outcome.warnings.is_empty());
+        assert_eq!(
+            pins,
+            Some(vec![
+                HelpPin::key(" v"),
+                HelpPin {
+                    key: "\tc ".to_string(),
+                    section: Some("Review".to_string()),
+                    desc: None,
+                },
+            ])
+        );
+    }
+
+    #[test]
+    fn should_warn_when_help_pinned_is_not_an_array() {
+        // given a single string instead of a list
+        let outcome = parse_config("help_pinned = \"za\"\n");
+
+        // when it is loaded
+        let pins = help_pinned_of(&outcome);
+
+        // then it is ignored with a warning
+        assert_eq!(
+            outcome.warnings,
+            vec!["Warning: Config key 'help_pinned' must be an array of strings or tables; ignoring value".to_string()]
+        );
+        assert_eq!(pins, None);
+    }
+
+    #[test]
+    fn should_round_trip_help_pinned_config() {
+        // given every pin form
+        let config = AppConfig {
+            help_pinned: Some(vec![
+                HelpPin::key("za"),
+                HelpPin {
+                    key: "Space".to_string(),
+                    section: Some("File Tree".to_string()),
+                    desc: None,
+                },
+                HelpPin {
+                    key: "gx".to_string(),
+                    section: None,
+                    desc: Some("my note".to_string()),
+                },
+            ]),
+            ..AppConfig::default()
+        };
+
+        // when it is serialized and read back
+        let toml = toml::to_string(&config).expect("serialize toml");
+        let back: AppConfig = toml::from_str(&toml).expect("deserialize toml");
+
+        // then nothing is lost
+        assert_eq!(back.help_pinned, config.help_pinned);
     }
 
     // ignore_whitespace
