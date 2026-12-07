@@ -7,7 +7,9 @@ use ratatui::{
 };
 use unicode_width::UnicodeWidthStr;
 
-use crate::app::{App, CommentNavigatorItem, CommentNavigatorKind, FocusedPanel};
+use crate::app::{
+    App, CommentNavigatorItem, CommentNavigatorKey, CommentNavigatorKind, FocusedPanel,
+};
 use crate::ui::diff_view::apply_horizontal_scroll;
 use crate::ui::styles;
 
@@ -118,6 +120,9 @@ fn render_comment_row(app: &App, item: &CommentNavigatorItem) -> Line<'static> {
     if matches!(item.kind, CommentNavigatorKind::Remote { new: true, .. }) {
         spans.push(Span::styled(" new".to_string(), new_tag_style(&app.theme)));
     }
+    if matches!(item.kind, CommentNavigatorKind::Remote { hidden: true, .. }) {
+        spans.push(Span::styled(" · hidden".to_string(), dim_style));
+    }
     Line::from(spans)
 }
 
@@ -133,6 +138,9 @@ fn line_width(line: &Line<'_>) -> usize {
 }
 
 fn comment_location(item: &CommentNavigatorItem) -> String {
+    if matches!(item.key, CommentNavigatorKey::IssueComment { .. }) {
+        return "conversation".to_string();
+    }
     let Some(path) = item.path.as_deref() else {
         return "review".to_string();
     };

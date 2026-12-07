@@ -9,6 +9,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
 use crate::app::App;
+use crate::forge::remote_comments::{DisplayBody, RemoteCommentDisplay};
 use crate::forge::traits::ForgeKind;
 use crate::model::LineRange;
 use crate::theme::Theme;
@@ -395,6 +396,7 @@ pub fn format_remote_thread_lines(
     thread: &crate::forge::remote_comments::RemoteReviewThread,
     muted: bool,
     forge_kind: Option<ForgeKind>,
+    display: &RemoteCommentDisplay,
     is_new: impl Fn(&crate::forge::remote_comments::RemoteReviewComment) -> bool,
 ) -> Vec<Line<'static>> {
     let (badge_fg, border_fg, body_fg) = if muted {
@@ -423,6 +425,12 @@ pub fn format_remote_thread_lines(
     let mut result = Vec::new();
     let mut is_first = true;
     for comment in &thread.comments {
+        // Hidden authors draw nothing, so the first drawn comment takes the
+        // root header (badge, line label, resolved tag).
+        let body = display.comment_body(comment);
+        if body.is_hidden() {
+            continue;
+        }
         let author = comment.author.as_deref().unwrap_or("unknown");
         if is_first {
             let mut badge_text = format!("[{} @{author}", forge_badge_label(forge_kind));
@@ -455,14 +463,14 @@ pub fn format_remote_thread_lines(
             ]));
         }
 
-        for line in comment.body.split('\n') {
-            result.push(Line::from(vec![
-                Span::styled("    │  ".to_string(), border_style),
-                Span::styled(tabify(line), body_style),
-            ]));
-        }
+        push_body_rows(&mut result, &body, border_style, body_style, theme);
 
         is_first = false;
+    }
+
+    // Every comment hidden: the thread draws nothing at all.
+    if is_first && !thread.comments.is_empty() {
+        return Vec::new();
     }
 
     result.push(Line::from(vec![Span::styled(
@@ -471,6 +479,28 @@ pub fn format_remote_thread_lines(
     )]));
 
     result
+}
+
+/// The body rows of a remote comment box: each raw line, or a folded stub
+/// and its dimmed `… N more lines` marker.
+fn push_body_rows(
+    result: &mut Vec<Line<'static>>,
+    body: &DisplayBody<'_>,
+    border_style: Style,
+    body_style: Style,
+    theme: &Theme,
+) {
+    for (text, is_marker) in body.row_texts() {
+        let style = if is_marker {
+            styles::dim_style(theme)
+        } else {
+            body_style
+        };
+        result.push(Line::from(vec![
+            Span::styled("    │  ".to_string(), border_style),
+            Span::styled(tabify(&text), style),
+        ]));
+    }
 }
 
 /// ` new` for a remote comment the reviewer has not marked seen.
@@ -490,8 +520,13 @@ pub fn format_remote_review_summary_lines(
     theme: &Theme,
     summary: &crate::forge::remote_comments::RemoteReviewSummary,
     forge_kind: Option<ForgeKind>,
+    display: &RemoteCommentDisplay,
     is_new: bool,
 ) -> Vec<Line<'static>> {
+    let body = display.summary_body(summary);
+    if body.is_hidden() {
+        return Vec::new();
+    }
     let badge_fg = theme.diff_hunk_header;
     let border_fg = theme.diff_hunk_header;
     let body_fg = theme.fg_secondary;
@@ -516,12 +551,7 @@ pub fn format_remote_review_summary_lines(
         Span::styled("─".repeat(28), border_style),
     ]));
 
-    for line in summary.body.split('\n') {
-        result.push(Line::from(vec![
-            Span::styled("    │  ".to_string(), border_style),
-            Span::styled(tabify(line), body_style),
-        ]));
-    }
+    push_body_rows(&mut result, &body, border_style, body_style, theme);
 
     result.push(Line::from(vec![Span::styled(
         "    ╰".to_string() + &"─".repeat(39),
@@ -1276,6 +1306,7 @@ mod tests {
             &thread,
             false,
             Some(ForgeKind::GitLab),
+            &RemoteCommentDisplay::default(),
             |_| false,
         );
         let header = lines[0]
@@ -1313,6 +1344,7 @@ mod tests {
             &thread,
             false,
             Some(ForgeKind::Gerrit),
+            &RemoteCommentDisplay::default(),
             |_| false,
         );
         let text: Vec<String> = lines
@@ -1344,6 +1376,7 @@ mod tests {
             &test_theme(),
             &summary,
             Some(ForgeKind::GitHub),
+            &RemoteCommentDisplay::default(),
             false,
         );
         let header = lines[0]
@@ -1353,5 +1386,194 @@ mod tests {
             .collect::<String>();
 
         assert!(header.contains("[github @alice]"));
+    }
+
+    fn bot_display() -> RemoteCommentDisplay {
+        use crate::forge::remote_comments::AuthorDisplayMode;
+        RemoteCommentDisplay::with_authors(std::collections::BTreeMap::from([
+            ("coderabbitai".to_string(), AuthorDisplayMode::Collapse),
+            ("sonarcloud".to_string(), AuthorDisplayMode::Hide),
+        ]))
+    }
+
+    fn remote_comment(
+        id: &str,
+        author: &str,
+        body: &str,
+    ) -> crate::forge::remote_comments::RemoteReviewComment {
+        crate::forge::remote_comments::RemoteReviewComment {
+            id: id.to_string(),
+            author: Some(author.to_string()),
+            body: body.to_string(),
+            ..Default::default()
+        }
+    }
+
+    fn remote_thread(
+        comments: Vec<crate::forge::remote_comments::RemoteReviewComment>,
+    ) -> crate::forge::remote_comments::RemoteReviewThread {
+        crate::forge::remote_comments::RemoteReviewThread {
+            id: "thread".to_string(),
+            path: "src/lib.rs".to_string(),
+            line: Some(7),
+            side: crate::forge::remote_comments::RemoteCommentSide::Right,
+            is_resolved: true,
+            is_outdated: false,
+            comments,
+        }
+    }
+
+    const BOT_BODY: &str =
+        "<!-- generated -->\n\n_⚠️ Potential issue_\n\n**Reword**\n<details>\nPROMPT\n</details>";
+
+    #[test]
+    fn remote_formatters_emit_exactly_the_rows_the_counters_report() {
+        use crate::forge::remote_comments::{
+            FoldSurface, RemoteReviewState, RemoteReviewSummary, summary_display_lines,
+            thread_display_comment_indices,
+        };
+        let threads = [
+            remote_thread(vec![remote_comment("h", "bob", "one\ntwo")]),
+            remote_thread(vec![remote_comment("c", "coderabbitai[bot]", BOT_BODY)]),
+            remote_thread(vec![
+                remote_comment("s", "sonarcloud[bot]", "x\ny\nz"),
+                remote_comment("r", "bob", "reply"),
+            ]),
+            remote_thread(vec![
+                remote_comment("c2", "coderabbitai", BOT_BODY),
+                remote_comment("s2", "sonarcloud", "hidden"),
+            ]),
+            remote_thread(vec![remote_comment("s3", "sonarcloud", "only")]),
+            remote_thread(Vec::new()),
+        ];
+        let summaries = [
+            ("bob", "plain\nsummary"),
+            ("coderabbitai", BOT_BODY),
+            ("sonarcloud", "hidden\nsummary\nbody"),
+        ]
+        .map(|(author, body)| RemoteReviewSummary {
+            id: format!("sum-{author}"),
+            author: Some(author.to_string()),
+            body: body.to_string(),
+            state: RemoteReviewState::Commented,
+            created_at: None,
+            url: String::new(),
+        });
+        let mut unfolded = bot_display();
+        unfolded.toggle_unfolded(FoldSurface::Thread, "c");
+        unfolded.toggle_unfolded(FoldSurface::Summary, "sum-coderabbitai");
+        let mut shown = bot_display();
+        shown.set_show_hidden(true);
+        let displays = [
+            RemoteCommentDisplay::default(),
+            bot_display(),
+            unfolded,
+            shown,
+        ];
+        for (display_idx, display) in displays.iter().enumerate() {
+            for (thread_idx, thread) in threads.iter().enumerate() {
+                let lines = format_remote_thread_lines(
+                    &test_theme(),
+                    thread,
+                    false,
+                    Some(ForgeKind::GitHub),
+                    display,
+                    |_| false,
+                );
+                assert_eq!(
+                    lines.len(),
+                    thread_display_comment_indices(thread, display).len(),
+                    "display {display_idx}, thread {thread_idx}"
+                );
+            }
+            for summary in &summaries {
+                let lines = format_remote_review_summary_lines(
+                    &test_theme(),
+                    summary,
+                    Some(ForgeKind::GitHub),
+                    display,
+                    false,
+                );
+                assert_eq!(
+                    lines.len(),
+                    summary_display_lines(summary, display),
+                    "display {display_idx}, summary {:?}",
+                    summary.author
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn remote_thread_gives_the_first_drawn_reply_the_root_header() {
+        // given: a hidden root and a visible reply
+        let thread = remote_thread(vec![
+            remote_comment("s", "sonarcloud[bot]", "x"),
+            remote_comment("r", "bob", "reply"),
+        ]);
+        // when
+        let lines = format_remote_thread_lines(
+            &test_theme(),
+            &thread,
+            false,
+            Some(ForgeKind::GitHub),
+            &bot_display(),
+            |_| false,
+        );
+        // then
+        let text: Vec<String> = lines.iter().map(line_text).collect();
+        assert!(
+            text[0].starts_with("    ├── [github @bob resolved] L7 "),
+            "{}",
+            text[0]
+        );
+        assert_eq!(text[1], "    │  reply");
+        assert!(
+            text.iter().all(|line| !line.contains("sonarcloud")),
+            "{text:?}"
+        );
+    }
+
+    #[test]
+    fn remote_thread_folds_a_collapsed_author_to_a_stub() {
+        // given
+        let thread = remote_thread(vec![remote_comment("c", "coderabbitai[bot]", BOT_BODY)]);
+        // when
+        let lines = format_remote_thread_lines(
+            &test_theme(),
+            &thread,
+            false,
+            Some(ForgeKind::GitHub),
+            &bot_display(),
+            |_| false,
+        );
+        // then
+        let text: Vec<String> = lines.iter().map(line_text).collect();
+        assert_eq!(text[1], "    │  Reword");
+        assert_eq!(text[2], "    │  … 7 more lines (za to unfold)");
+        assert_eq!(text.len(), 4);
+        assert!(!text.iter().any(|line| line.contains("PROMPT")));
+    }
+
+    #[test]
+    fn remote_summary_by_a_hidden_author_formats_to_nothing() {
+        let summary = crate::forge::remote_comments::RemoteReviewSummary {
+            id: "summary".to_string(),
+            author: Some("sonarcloud[bot]".to_string()),
+            body: "body".to_string(),
+            state: crate::forge::remote_comments::RemoteReviewState::Commented,
+            created_at: None,
+            url: String::new(),
+        };
+        assert!(
+            format_remote_review_summary_lines(
+                &test_theme(),
+                &summary,
+                Some(ForgeKind::GitHub),
+                &bot_display(),
+                false,
+            )
+            .is_empty()
+        );
     }
 }

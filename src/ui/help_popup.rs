@@ -165,6 +165,20 @@ pub fn render_help(frame: &mut Frame, app: &mut App) {
         ]),
         Line::from(vec![
             Span::styled(
+                "  za/zo/zc  ",
+                Style::default().add_modifier(Modifier::BOLD),
+            ),
+            Span::raw("Toggle / unfold / fold the bot comment at cursor (PR mode)"),
+        ]),
+        Line::from(vec![
+            Span::styled(
+                "  zR/zM     ",
+                Style::default().add_modifier(Modifier::BOLD),
+            ),
+            Span::raw("Unfold / fold all bot comments (PR mode; also zr/zm)"),
+        ]),
+        Line::from(vec![
+            Span::styled(
                 "  {N}motion ",
                 Style::default().add_modifier(Modifier::BOLD),
             ),
@@ -1028,6 +1042,20 @@ pub fn render_help(frame: &mut Frame, app: &mut App) {
                 Style::default().add_modifier(Modifier::BOLD),
             ),
             Span::raw("  Hide remote comments in PR mode"),
+        ]),
+        Line::from(vec![
+            Span::styled(
+                "  :set hiddenauthors[!]",
+                Style::default().add_modifier(Modifier::BOLD),
+            ),
+            Span::raw("  Show (or toggle) comments by hidden authors (comment_authors)"),
+        ]),
+        Line::from(vec![
+            Span::styled(
+                "  :set nohiddenauthors",
+                Style::default().add_modifier(Modifier::BOLD),
+            ),
+            Span::raw("  Hide them again; :comments showhidden also shows them"),
         ]),
         Line::from(vec![
             Span::styled("  :seen all", Style::default().add_modifier(Modifier::BOLD)),

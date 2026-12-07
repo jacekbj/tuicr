@@ -83,7 +83,7 @@ fn should_say_so_when_marking_the_viewers_own_thread_new() {
 
     assert_eq!(
         app.message.as_ref().map(|m| m.content.as_str()),
-        Some("Your own comments never count as new")
+        Some("Your own comments and hidden authors never count as new")
     );
 }
 

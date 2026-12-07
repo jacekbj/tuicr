@@ -39,6 +39,9 @@ struct SummaryEntry<'a> {
     seen: Option<SeenTarget>,
     /// A remote entry with comments the reviewer has not marked seen.
     new: bool,
+    /// A remote entry the diff does not draw because its author is hidden
+    /// (`comment_authors`); listed muted with a `hidden` tag.
+    hidden: bool,
 }
 
 struct SummaryRenderedLine {
@@ -210,6 +213,7 @@ fn collect_scope_entries(app: &App, all: bool) -> Vec<SummaryEntry<'_>> {
                 delete_id: None,
                 seen: Some(SeenTarget::Summary(summary_idx)),
                 new: app.remote_summary_is_new(summary),
+                hidden: app.remote_display.comment_hidden(summary.author.as_deref()),
             });
         }
     }
@@ -253,6 +257,7 @@ fn collect_scope_entries(app: &App, all: bool) -> Vec<SummaryEntry<'_>> {
                     delete_id: None,
                     seen: Some(SeenTarget::IssueComment(index)),
                     new: app.issue_comment_is_new(comment),
+                    hidden: app.remote_display.comment_hidden(comment.author.as_deref()),
                 });
             }
         }
@@ -373,6 +378,7 @@ fn local_entry(
         delete_id: (!comment.is_locked()).then(|| comment.id.clone()),
         seen: None,
         new: false,
+        hidden: false,
     }
 }
 
@@ -391,6 +397,7 @@ fn thread_entry<'a>(
         delete_id: None,
         seen: Some(SeenTarget::Thread(thread_idx)),
         new: app.remote_thread_is_new(thread),
+        hidden: app.remote_display.thread_hidden(thread),
     }
 }
 
@@ -456,7 +463,9 @@ fn summary_lines(
         let start_line = lines.len();
         // A resolved thread is muted, as in `:comments all`; an outdated one
         // stays at full weight because it may still need resolving.
-        let muted = matches!(entry.body, EntryBody::Thread(thread) if thread.is_resolved);
+        // So is an entry by a hidden author, which the diff does not draw.
+        let muted =
+            entry.hidden || matches!(entry.body, EntryBody::Thread(thread) if thread.is_resolved);
         let dim = styles::dim_style(&app.theme);
         let mut header = vec![Span::styled(
             format!("{}. ", idx + 1),
@@ -495,6 +504,9 @@ fn summary_lines(
         for meta in entry_meta(app, &entry.body) {
             header.push(Span::styled(format!(" · {meta}"), dim));
         }
+        if entry.hidden {
+            header.push(Span::styled(" · hidden", dim));
+        }
         if entry.new {
             header.push(Span::styled(
                 " · new",
@@ -510,16 +522,29 @@ fn summary_lines(
                 push_comment_body(&mut lines, &comment.content, width, idx, 2, body_style);
             }
             EntryBody::Thread(thread) => {
+                // In a thread the diff draws only in part, each comment by a
+                // hidden author gets a dimmed `· hidden` header, the root
+                // included; a wholly hidden entry is dimmed already.
+                let partly_hidden = !entry.hidden;
                 for (reply_idx, comment) in thread.comments.iter().enumerate() {
+                    let author = comment.author.as_deref().unwrap_or("unknown");
+                    let comment_hidden = partly_hidden
+                        && app.remote_display.comment_hidden(comment.author.as_deref());
+                    let tag = if comment_hidden { " · hidden" } else { "" };
                     if reply_idx > 0 {
-                        let author = comment.author.as_deref().unwrap_or("unknown");
                         lines.push(SummaryRenderedLine::for_comment(
-                            Line::from(vec![Span::styled(format!("  ↳ @{author}"), dim)]),
+                            Line::from(vec![Span::styled(format!("  ↳ @{author}{tag}"), dim)]),
+                            idx,
+                        ));
+                    } else if comment_hidden {
+                        lines.push(SummaryRenderedLine::for_comment(
+                            Line::from(vec![Span::styled(format!("  @{author}{tag}"), dim)]),
                             idx,
                         ));
                     }
                     let indent = if reply_idx > 0 { 4 } else { 2 };
-                    push_comment_body(&mut lines, &comment.body, width, idx, indent, body_style);
+                    let style = if comment_hidden { dim } else { body_style };
+                    push_comment_body(&mut lines, &comment.body, width, idx, indent, style);
                 }
             }
             EntryBody::ReviewSummary(summary) => {
@@ -561,7 +586,10 @@ fn entry_meta(app: &App, body: &EntryBody<'_>) -> Vec<String> {
             }
         }
         EntryBody::Thread(thread) => {
-            if let Some(author) = thread.root().and_then(|root| root.author.as_deref()) {
+            // The author the diff shows on the box: the first comment not by
+            // a hidden author, else the root.
+            let shown = app.remote_display.first_drawn(thread).or(thread.root());
+            if let Some(author) = shown.and_then(|comment| comment.author.as_deref()) {
                 meta.push(format!("@{author}"));
             }
             if thread.is_resolved {

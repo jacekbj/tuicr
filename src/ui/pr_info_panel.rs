@@ -9,6 +9,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
 use crate::app::App;
+use crate::forge::remote_comments::{DisplayBody, RemoteCommentDisplay, fold_marker};
 use crate::forge::traits::{
     PullRequestCheckStatus, PullRequestInfo, PullRequestIssueComment, PullRequestReviewStatus,
 };
@@ -89,13 +90,13 @@ pub fn issue_comments_render_height(app: &App) -> usize {
     let Some(info) = app.pr_info.as_ref() else {
         return 0;
     };
-    if info.issue_comments.is_empty() {
+    if !app.has_visible_issue_comments() {
         return 0;
     }
     let mut height = if app.is_single_file_view { 0 } else { 1 };
     let width = app.diff_state.viewport_width.max(1);
     for comment in &info.issue_comments {
-        height += issue_comment_display_lines(comment, width);
+        height += issue_comment_display_lines(comment, width, &app.remote_display);
     }
     height
 }
@@ -144,7 +145,7 @@ pub fn append_issue_comments_section(
     let Some(info) = app.pr_info.as_ref() else {
         return;
     };
-    if info.issue_comments.is_empty() {
+    if !app.has_visible_issue_comments() {
         return;
     }
 
@@ -170,7 +171,15 @@ pub fn append_issue_comments_section(
         // Derive the row count from the width the box is actually formatted at
         // — `content_width` is the viewport minus the indicator column, which is
         // exactly the offset `issue_comment_display_lines` expects.
-        let rows = issue_comment_display_lines(comment, content_width.saturating_add(1));
+        let rows = issue_comment_display_lines(
+            comment,
+            content_width.saturating_add(1),
+            &app.remote_display,
+        );
+        // A comment by a hidden author has no rows at all.
+        if rows == 0 {
+            continue;
+        }
         if !crate::ui::diff_view::comment_box_visible(*line_idx, rows, visible) {
             crate::ui::diff_view::skip_comment_box(lines, line_idx, rows);
             continue;
@@ -189,9 +198,13 @@ pub fn append_issue_comments_section(
         } else {
             &presentation
         };
-        for mut comment_line in
-            format_issue_comment_lines(&app.theme, comment, content_width, presentation)
-        {
+        for mut comment_line in format_issue_comment_lines(
+            &app.theme,
+            comment,
+            content_width,
+            presentation,
+            &app.remote_display,
+        ) {
             let indicator = cursor_indicator(*line_idx, current_line_idx);
             comment_line.spans.insert(
                 0,
@@ -322,11 +335,17 @@ pub fn build_pr_info_lines(
     lines
 }
 
+/// Rows a PR conversation comment box takes: 0 for a hidden author, and the
+/// folded stub's rows for a collapsed one. Counts the same text
+/// `format_issue_comment_lines` draws.
 pub fn issue_comment_display_lines(
     comment: &PullRequestIssueComment,
     viewport_width: usize,
+    display: &RemoteCommentDisplay,
 ) -> usize {
-    comment_panel::comment_box_rows(&comment.body, viewport_width)
+    display.issue_body(comment).as_text().map_or(0, |text| {
+        comment_panel::comment_box_rows(&text, viewport_width)
+    })
 }
 
 fn format_issue_comment_lines(
@@ -334,15 +353,43 @@ fn format_issue_comment_lines(
     comment: &PullRequestIssueComment,
     width: usize,
     presentation: &CommentTypePresentation,
+    display: &RemoteCommentDisplay,
 ) -> Vec<Line<'static>> {
-    comment_panel::format_comment_lines(
+    let body = display.issue_body(comment);
+    let Some(text) = body.as_text() else {
+        return Vec::new();
+    };
+    let mut lines = comment_panel::format_comment_lines(
         theme,
         presentation.clone(),
-        &comment.body,
+        &text,
         None,
         width,
         comment.author.as_deref(),
-    )
+    );
+    // A folded stub's marker draws dim, as under threads and summaries. It
+    // is the last body row(s), before the footer; the row count is the
+    // marker's own, wrapped at the same width.
+    if let DisplayBody::Folded { more, .. } = body {
+        let marker_rows = comment_panel::format_comment_lines(
+            theme,
+            presentation.clone(),
+            &fold_marker(more),
+            None,
+            width,
+            comment.author.as_deref(),
+        )
+        .len()
+        .saturating_sub(2);
+        let footer = lines.len().saturating_sub(1);
+        let dim = styles::dim_style(theme);
+        for line in &mut lines[footer.saturating_sub(marker_rows)..footer] {
+            for span in line.spans.iter_mut().skip(1) {
+                span.style = dim;
+            }
+        }
+    }
+    lines
 }
 
 fn push_section_header(lines: &mut Vec<Line<'static>>, theme: &Theme, title: String) {
@@ -625,5 +672,73 @@ mod tests {
             info.details.body
         );
         assert_eq!(description.spans.len(), 1);
+    }
+
+    #[test]
+    fn should_count_the_rows_an_issue_comment_draws_when_folded_full_or_hidden() {
+        use crate::forge::remote_comments::AuthorDisplayMode;
+        // given
+        let display = RemoteCommentDisplay::with_authors(std::collections::BTreeMap::from([
+            ("coderabbitai".to_string(), AuthorDisplayMode::Collapse),
+            ("sonarcloud".to_string(), AuthorDisplayMode::Hide),
+        ]));
+        let comment = |author: &str| {
+            PullRequestIssueComment {
+            id: Some(format!("IC_{author}")),
+            author: Some(author.to_string()),
+            body: "<!-- walkthrough -->\n## Walkthrough of a fairly long first meaningful line\n\nThe change does several things across many files and lines.\n- one\n- two".to_string(),
+            url: None,
+            created_at: None,
+        }
+        };
+        let presentation = CommentTypePresentation {
+            label: "NOTE".to_string(),
+            color: ratatui::style::Color::Reset,
+        };
+        for author in ["coderabbitai[bot]", "dave", "sonarcloud[bot]"] {
+            for width in [20, 40, 80, 120] {
+                // when
+                let rows = issue_comment_display_lines(&comment(author), width + 1, &display);
+                let drawn = format_issue_comment_lines(
+                    &Theme::dark(),
+                    &comment(author),
+                    width,
+                    &presentation,
+                    &display,
+                );
+                // then
+                assert_eq!(rows, drawn.len(), "{author} at {width}");
+            }
+        }
+        assert_eq!(
+            issue_comment_display_lines(&comment("sonarcloud[bot]"), 80, &display),
+            0
+        );
+        let folded = format_issue_comment_lines(
+            &Theme::dark(),
+            &comment("coderabbitai[bot]"),
+            120,
+            &presentation,
+            &display,
+        );
+        let text: Vec<String> = folded
+            .iter()
+            .map(|line| {
+                line.spans
+                    .iter()
+                    .map(|span| span.content.as_ref())
+                    .collect()
+            })
+            .collect();
+        assert!(text[1].contains("Walkthrough of a fairly long"), "{text:?}");
+        assert!(
+            text[2].contains("… 5 more lines (za to unfold)"),
+            "{text:?}"
+        );
+        assert_eq!(text.len(), 4);
+        // The marker draws dim, like the one under a thread; the stub does not.
+        let dim = styles::dim_style(&Theme::dark());
+        assert!(folded[2].spans.iter().skip(1).all(|span| span.style == dim));
+        assert!(folded[1].spans.iter().skip(1).any(|span| span.style != dim));
     }
 }

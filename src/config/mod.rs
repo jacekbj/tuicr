@@ -7,6 +7,8 @@ use anyhow::{Result, anyhow};
 use serde::{Deserialize, Serialize};
 use toml::Value;
 
+use crate::forge::remote_comments::{AuthorDisplayMode, default_comment_authors, normalize_login};
+
 /// Parsed `ignore_whitespace` setting.
 ///
 /// Booleans keep the legacy global modes. `"auto"` selects per-extension
@@ -333,6 +335,13 @@ pub struct AppConfig {
     /// `[generated]` section settings. `None` means "no override"; downstream
     /// code should treat it as `GeneratedConfig::default()`.
     pub generated: Option<GeneratedConfig>,
+    /// How remote PR comments by an author draw: login -> `"collapse"`
+    /// (fold to a one-line stub) or `"hide"`. Keys are stored normalized
+    /// (lowercase, no trailing `[bot]`). `None` (unset) applies the built-in
+    /// default, `coderabbitai = "collapse"`; an explicit empty table turns
+    /// it off. A configured table replaces the default rather than adding
+    /// to it.
+    pub comment_authors: Option<BTreeMap<String, AuthorDisplayMode>>,
 }
 
 impl AppConfig {
@@ -348,6 +357,14 @@ impl AppConfig {
             export.legend = self.export_legend;
         }
         export
+    }
+
+    /// The `comment_authors` rules in force: the configured table, else the
+    /// built-in default.
+    pub fn resolved_comment_authors(&self) -> BTreeMap<String, AuthorDisplayMode> {
+        self.comment_authors
+            .clone()
+            .unwrap_or_else(default_comment_authors)
     }
 }
 
@@ -403,6 +420,7 @@ const KNOWN_KEYS: &[&str] = &[
     "forge",
     "export",
     "generated",
+    "comment_authors",
 ];
 
 const FORGE_KNOWN_KEYS: &[&str] = &["comment_type_prefix", "comment_type_format", "pr_search"];
@@ -703,6 +721,51 @@ fn normalize_override_extension(raw_key: &str, warnings: &mut Vec<String>) -> Op
     Some(key.to_ascii_lowercase())
 }
 
+/// Parse `comment_authors`: login -> `"collapse"` or `"hide"`. Bad entries are
+/// dropped with a warning. `Some(empty)` only for a literally empty table
+/// (the opt-out); a table whose every entry was dropped gives `None`, so a
+/// typo keeps the built-in default instead of turning it off.
+fn parse_comment_authors(
+    table: &toml::Table,
+    warnings: &mut Vec<String>,
+) -> Option<BTreeMap<String, AuthorDisplayMode>> {
+    let val = table.get("comment_authors")?;
+    let Some(authors) = val.as_table() else {
+        warnings.push(
+            "Warning: Config key 'comment_authors' must be a table; ignoring value".to_string(),
+        );
+        return None;
+    };
+    if authors.is_empty() {
+        return Some(BTreeMap::new());
+    }
+
+    let mut parsed = BTreeMap::new();
+    for (raw_login, value) in authors {
+        let login = normalize_login(raw_login);
+        if login.is_empty() {
+            warnings.push(format!(
+                "Warning: Config key 'comment_authors.{raw_login}' must be a non-empty login; ignoring value"
+            ));
+            continue;
+        }
+        let Some(mode) = value.as_str().and_then(AuthorDisplayMode::parse) else {
+            warnings.push(format!(
+                "Warning: Config key 'comment_authors.{raw_login}' must be \"collapse\" or \"hide\"; ignoring value"
+            ));
+            continue;
+        };
+        if parsed.contains_key(&login) {
+            warnings.push(format!(
+                "Warning: Config key 'comment_authors.{raw_login}' collides with already-defined author '{login}'; ignoring value"
+            ));
+            continue;
+        }
+        parsed.insert(login, mode);
+    }
+    (!parsed.is_empty()).then_some(parsed)
+}
+
 /// Read an ordered list of string values, each constrained to a set of allowed
 /// values. Order is preserved. Unknown elements are dropped with a warning; a
 /// non-array value is rejected with a warning. Returns `None` when the key is
@@ -870,6 +933,7 @@ fn load_config_from_path(path: &Path) -> Result<ConfigLoadOutcome> {
         generated: table
             .get("generated")
             .and_then(|v| parse_generated(v, &mut warnings)),
+        comment_authors: parse_comment_authors(table, &mut warnings),
     };
 
     for key in table.keys() {
@@ -1840,6 +1904,140 @@ mod tests {
             outcome.warnings[0],
             "Warning: Config key 'pr_comments_visibility' must be a string; ignoring value"
         );
+    }
+
+    // comment_authors
+
+    fn comment_authors_of(outcome: &ConfigLoadOutcome) -> BTreeMap<String, AuthorDisplayMode> {
+        outcome
+            .config
+            .as_ref()
+            .expect("config")
+            .resolved_comment_authors()
+    }
+
+    #[test]
+    fn should_parse_comment_authors_from_an_inline_table_normalizing_logins() {
+        let outcome = parse_config(
+            "comment_authors = { CodeRabbitAI = \"collapse\", \"sonarcloud[bot]\" = \"hide\" }\n",
+        );
+        assert!(outcome.warnings.is_empty(), "{:?}", outcome.warnings);
+        assert_eq!(
+            comment_authors_of(&outcome),
+            BTreeMap::from([
+                ("coderabbitai".to_string(), AuthorDisplayMode::Collapse),
+                ("sonarcloud".to_string(), AuthorDisplayMode::Hide),
+            ])
+        );
+    }
+
+    #[test]
+    fn should_parse_comment_authors_from_a_section() {
+        let outcome = parse_config("[comment_authors]\n\"Snyk-Bot[bot]\" = \"hide\"\n");
+        assert!(outcome.warnings.is_empty(), "{:?}", outcome.warnings);
+        // a table replaces the built-in default
+        assert_eq!(
+            comment_authors_of(&outcome),
+            BTreeMap::from([("snyk-bot".to_string(), AuthorDisplayMode::Hide)])
+        );
+    }
+
+    #[test]
+    fn should_parse_the_documented_comment_authors_line_before_a_section() {
+        let outcome = parse_config(
+            "comment_authors = { coderabbitai = \"collapse\", \"sonarcloud[bot]\" = \"hide\" }\n\n[ignore_whitespace_overrides]\nrs = false\n",
+        );
+        let warnings: Vec<_> = outcome
+            .warnings
+            .iter()
+            .filter(|w| w.contains("comment_authors"))
+            .collect();
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(comment_authors_of(&outcome).len(), 2);
+    }
+
+    #[test]
+    fn should_resolve_comment_authors_to_the_built_in_default_when_unset() {
+        let outcome = parse_config("theme = \"dark\"\n");
+        assert_eq!(
+            comment_authors_of(&outcome),
+            BTreeMap::from([("coderabbitai".to_string(), AuthorDisplayMode::Collapse)])
+        );
+    }
+
+    #[test]
+    fn should_turn_comment_authors_off_with_an_empty_table() {
+        let outcome = parse_config("comment_authors = {}\n");
+        assert!(outcome.warnings.is_empty(), "{:?}", outcome.warnings);
+        assert!(comment_authors_of(&outcome).is_empty());
+    }
+
+    #[test]
+    fn should_warn_and_drop_invalid_comment_authors_entries() {
+        let outcome = parse_config(
+            "comment_authors = { coderabbitai = \"collapsed\", alice = 1, \"[bot]\" = \"hide\", bob = \"hide\" }\n",
+        );
+        assert_eq!(
+            outcome.warnings,
+            vec![
+                "Warning: Config key 'comment_authors.[bot]' must be a non-empty login; ignoring value".to_string(),
+                "Warning: Config key 'comment_authors.alice' must be \"collapse\" or \"hide\"; ignoring value".to_string(),
+                "Warning: Config key 'comment_authors.coderabbitai' must be \"collapse\" or \"hide\"; ignoring value".to_string(),
+            ]
+        );
+        assert_eq!(
+            comment_authors_of(&outcome),
+            BTreeMap::from([("bob".to_string(), AuthorDisplayMode::Hide)])
+        );
+    }
+
+    #[test]
+    fn should_keep_the_default_when_every_comment_authors_entry_is_invalid() {
+        let outcome = parse_config("comment_authors = { coderabbitai = \"collapsed\" }\n");
+        assert_eq!(outcome.warnings.len(), 1);
+        assert_eq!(comment_authors_of(&outcome), default_comment_authors());
+    }
+
+    #[test]
+    fn should_warn_when_comment_authors_is_not_a_table() {
+        let outcome = parse_config("comment_authors = \"coderabbitai\"\n");
+        assert_eq!(
+            outcome.warnings,
+            vec![
+                "Warning: Config key 'comment_authors' must be a table; ignoring value".to_string()
+            ]
+        );
+        assert_eq!(comment_authors_of(&outcome), default_comment_authors());
+    }
+
+    #[test]
+    fn should_warn_when_comment_authors_collide_after_normalization() {
+        let outcome = parse_config(
+            "comment_authors = { \"sonarcloud\" = \"hide\", \"SonarCloud[bot]\" = \"collapse\" }\n",
+        );
+        assert_eq!(
+            outcome.warnings,
+            vec!["Warning: Config key 'comment_authors.sonarcloud' collides with already-defined author 'sonarcloud'; ignoring value".to_string()]
+        );
+        // keys are read in sorted order, so the capitalized one wins
+        assert_eq!(
+            comment_authors_of(&outcome),
+            BTreeMap::from([("sonarcloud".to_string(), AuthorDisplayMode::Collapse)])
+        );
+    }
+
+    #[test]
+    fn should_round_trip_comment_authors_config() {
+        let config = AppConfig {
+            comment_authors: Some(BTreeMap::from([(
+                "sonarcloud".to_string(),
+                AuthorDisplayMode::Hide,
+            )])),
+            ..AppConfig::default()
+        };
+        let toml = toml::to_string(&config).expect("serialize toml");
+        let back: AppConfig = toml::from_str(&toml).expect("deserialize toml");
+        assert_eq!(back.comment_authors, config.comment_authors);
     }
 
     // ignore_whitespace

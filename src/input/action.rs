@@ -134,6 +134,16 @@ pub enum Action {
     CursorToTop,
     /// Put the cursor line at the bottom of the view (`zb`).
     CursorToBottom,
+    /// Fold or unfold the remote PR comment at the cursor (`za`).
+    ToggleCommentFold,
+    /// Unfold the remote PR comment at the cursor (`zo`).
+    UnfoldComment,
+    /// Fold the remote PR comment at the cursor again (`zc`).
+    FoldComment,
+    /// Unfold every folded remote PR comment (`zR`, `zr`).
+    UnfoldAllComments,
+    /// Fold every unfolded remote PR comment again (`zM`, `zm`).
+    FoldAllComments,
     ToggleFileList,
     FocusPaneLeft,
     FocusPaneRight,
@@ -233,6 +243,12 @@ pub enum Action {
     CommentsUnresolved,
     CommentsAll,
     CommentsHide,
+    /// Draw comments by authors `comment_authors` hides (`:set hiddenauthors`).
+    ShowHiddenAuthors,
+    /// Stop drawing them again (`:set nohiddenauthors`).
+    HideHiddenAuthors,
+    /// Flip between the two (`:set hiddenauthors!`).
+    ToggleHiddenAuthors,
 
     // Submit resolver
     /// Move resolver cursor down (`j` / Down).
@@ -409,6 +425,11 @@ pub const ACTIONS: &[ActionSpec] = &[
     spec(A::CenterCursor, "center-cursor", Ignore, "Center the cursor line"),
     spec(A::CursorToTop, "cursor-to-top", Ignore, "Scroll the cursor line to the top"),
     spec(A::CursorToBottom, "cursor-to-bottom", Ignore, "Scroll the cursor line to the bottom"),
+    spec(A::ToggleCommentFold, "toggle-comment-fold", Ignore, "Fold or unfold the bot comment at cursor (PR mode)"),
+    spec(A::UnfoldComment, "unfold-comment", Ignore, "Unfold the bot comment at cursor (PR mode)"),
+    spec(A::FoldComment, "fold-comment", Ignore, "Fold the bot comment at cursor (PR mode)"),
+    spec(A::UnfoldAllComments, "unfold-all-comments", Ignore, "Unfold every folded bot comment (PR mode)"),
+    spec(A::FoldAllComments, "fold-all-comments", Ignore, "Fold every bot comment again (PR mode)"),
     // Panels and lists
     spec(A::ToggleFocus, "focus-next", Ignore, "Focus next pane"),
     spec(A::ToggleFocusReverse, "focus-prev", Ignore, "Focus previous pane"),
@@ -518,6 +539,9 @@ pub const ACTIONS: &[ActionSpec] = &[
     spec(A::CommentsUnresolved, "comments-unresolved", Ignore, "Show unresolved remote comments (PR mode)").cmd(&["comments unresolved"]),
     spec(A::CommentsAll, "comments-all", Ignore, "Show all remote comments, resolved and outdated included (PR mode)").cmd(&["comments all"]),
     spec(A::CommentsHide, "comments-hide", Ignore, "Hide remote comments (PR mode)").cmd(&["comments hide"]),
+    spec(A::ShowHiddenAuthors, "show-hidden-authors", Ignore, "Show comments by hidden authors (PR mode)").cmd(&["set hiddenauthors", "comments showhidden"]),
+    spec(A::HideHiddenAuthors, "hide-hidden-authors", Ignore, "Hide comments by hidden authors again (PR mode)").cmd(&["set nohiddenauthors"]),
+    spec(A::ToggleHiddenAuthors, "toggle-hidden-authors", Ignore, "Show or hide comments by hidden authors (PR mode)").cmd(&["set hiddenauthors!"]),
     spec(A::SubmitResolverAdvance, "submit-advance", Ignore, "Continue to submit confirmation"),
     spec(A::SubmitReloadPr, "reload-pr", Ignore, "Reload the pull request"),
     spec(A::FilePicker, "file-picker", Ignore, "Jump to a file by path"),
@@ -637,6 +661,10 @@ mod tests {
         assert_eq!(Action::from_command("next-hunk"), Some(Action::NextHunk));
         assert_eq!(Action::from_command("prev-hunk"), Some(Action::PrevHunk));
         assert_eq!(Action::from_command("nope"), None);
+        assert_eq!(
+            Action::from_command("comments showhidden"),
+            Some(Action::ShowHiddenAuthors)
+        );
     }
 
     #[test]

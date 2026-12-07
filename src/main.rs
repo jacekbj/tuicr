@@ -458,6 +458,7 @@ fn main() -> anyhow::Result<()> {
         startup_warnings.extend(app.apply_clipboard_config(cfg.clipboard.as_deref()));
         app.clipboard_command = cfg.clipboard_command.clone();
         app.apply_generated_config(&cfg.generated.clone().unwrap_or_default());
+        app.apply_comment_authors_config(cfg.resolved_comment_authors());
         if cfg.cursor_line == Some(false) {
             app.cursor_line_highlight = false;
         }

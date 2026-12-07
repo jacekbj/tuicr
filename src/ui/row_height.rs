@@ -50,6 +50,7 @@ pub(crate) fn annotation_row_height(app: &App, idx: usize) -> usize {
                     &app.theme,
                     summary,
                     app.forge_kind(),
+                    &app.remote_display,
                     app.remote_summary_is_new(summary),
                 )
                 .into_iter()
@@ -68,6 +69,7 @@ pub(crate) fn annotation_row_height(app: &App, idx: usize) -> usize {
                     thread,
                     muted,
                     app.forge_kind(),
+                    &app.remote_display,
                     |comment| app.remote_comment_is_new(comment),
                 )
                 .into_iter()
@@ -1399,6 +1401,93 @@ mod tests {
                 start + info.line_offset - off,
                 "{mode:?}"
             );
+        }
+    }
+
+    /// `make_app` plus a folded CodeRabbit thread and summary with
+    /// HTML-heavy bodies, and a human thread with a hidden SonarCloud reply.
+    fn make_bot_app() -> App {
+        use crate::forge::remote_comments::AuthorDisplayMode;
+        let mut app = make_app();
+        let bot_body = format!(
+            "<!-- auto-generated -->\n\n_⚠️ {}_\n<details>\n<summary>Prompt</summary>\n\n{}\n</details>",
+            "Potential issue with a long title ".repeat(4),
+            "prompt text ".repeat(20)
+        );
+        let bot = |id: &str, body: &str| RemoteReviewComment {
+            id: id.to_string(),
+            author: Some("coderabbitai[bot]".to_string()),
+            body: body.to_string(),
+            url: format!("https://example.com/{id}"),
+            ..Default::default()
+        };
+        app.forge_review_summaries.push(RemoteReviewSummary {
+            id: "summary-bot".to_string(),
+            author: Some("coderabbitai[bot]".to_string()),
+            body: bot_body.clone(),
+            state: RemoteReviewState::Commented,
+            created_at: None,
+            url: String::new(),
+        });
+        app.forge_review_threads.push(RemoteReviewThread {
+            id: "thread-bot".to_string(),
+            path: "src/lib.rs".to_string(),
+            line: Some(30),
+            side: RemoteCommentSide::Right,
+            is_resolved: false,
+            is_outdated: false,
+            comments: vec![bot("bot-1", &bot_body)],
+        });
+        app.forge_review_threads.push(RemoteReviewThread {
+            id: "thread-mixed".to_string(),
+            path: "src/lib.rs".to_string(),
+            line: Some(32),
+            side: RemoteCommentSide::Right,
+            is_resolved: false,
+            is_outdated: false,
+            comments: vec![
+                RemoteReviewComment {
+                    id: "human-1".to_string(),
+                    author: Some("reviewer".to_string()),
+                    body: "a human remark ".repeat(10),
+                    ..Default::default()
+                },
+                RemoteReviewComment {
+                    id: "sonar-1".to_string(),
+                    author: Some("sonarcloud[bot]".to_string()),
+                    body: "quality gate\nfailed".to_string(),
+                    ..Default::default()
+                },
+                bot("bot-2", &bot_body),
+            ],
+        });
+        app.apply_comment_authors_config(std::collections::BTreeMap::from([
+            ("coderabbitai".to_string(), AuthorDisplayMode::Collapse),
+            ("sonarcloud".to_string(), AuthorDisplayMode::Hide),
+        ]));
+        app
+    }
+
+    #[test]
+    fn parity_with_folded_and_hidden_bot_comments() {
+        for (mode, width) in [(DiffViewMode::Unified, 40), (DiffViewMode::SideBySide, 60)] {
+            for wrap in [true, false] {
+                for unfolded in [false, true] {
+                    let mut app = make_bot_app();
+                    if unfolded {
+                        app.unfold_all_comments();
+                    }
+                    app.set_diff_wrap(wrap);
+                    render_diff(&mut app, mode, width, 300);
+                    let context = format!("{mode:?} wrap={wrap} unfolded={unfolded}");
+                    assert_eq!(app.total_lines(), app.line_annotations.len(), "{context}");
+                    assert_coverage(&app, mode);
+                    if wrap {
+                        assert_remote_rows_wrap(&app);
+                    }
+                    assert_parity(&app);
+                }
+            }
         }
     }
 

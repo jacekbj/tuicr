@@ -287,7 +287,7 @@ pub enum GapCursorHit {
 }
 
 /// Describes what a rendered line represents - built once and used for O(1) cursor queries
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AnnotatedLine {
     /// A rendered line of [`App::pr_info`] content
     PrInfoLine { line_idx: usize },
@@ -1221,7 +1221,8 @@ pub struct CollapseOverride {
 /// Which prefix key is waiting for its second key.
 #[derive(Debug, Default)]
 pub(crate) struct PendingPrefix {
-    /// `z`, for `zz` / `zt` / `zb`.
+    /// `z`, for `zz` / `zt` / `zb` and the comment folds `za` / `zo` / `zc` /
+    /// `zR` / `zr` / `zM` / `zm`.
     pub(crate) z: bool,
     /// `Z`, for `ZZ` / `ZQ`.
     pub(crate) shift_z: bool,
@@ -1543,6 +1544,11 @@ pub struct App {
     /// is left alone. Replaced by the next summary jump and cleared when
     /// `:comments` changes.
     pub revealed_remote_thread: Option<String>,
+    /// How remote PR comments draw: the `comment_authors` rules (fold or
+    /// hide by author), the comments `za`/`zR` unfolded and whether
+    /// `:set hiddenauthors` shows hidden authors. The unfolded set and the
+    /// show flag are session-only and never persisted.
+    pub remote_display: crate::forge::remote_comments::RemoteCommentDisplay,
     /// Set when `j` (or down arrow) tries to overflow past the last line
     /// of the current file in single-file view. The first overflow press
     /// arms the flag and parks the cursor on max; a deliberate second
@@ -1845,15 +1851,23 @@ pub enum CommentNavigatorKey {
     RemoteReview {
         summary_idx: usize,
     },
+    /// A PR conversation comment (`═══ PR #N Comments ═══`).
+    IssueComment {
+        comment_idx: usize,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CommentNavigatorKind {
     Local(CommentType),
     /// `new`: the item has comments the reviewer has not marked seen.
+    /// `hidden`: every comment of it is by an author `comment_authors`
+    /// hides, so it has no rows; it is listed (muted, after every drawn
+    /// item) but `m` / `M` skip it and a jump only explains.
     Remote {
         muted: bool,
         new: bool,
+        hidden: bool,
     },
 }
 
@@ -2330,6 +2344,7 @@ impl AppStartupOptions<'_> {
 
 mod annotations;
 mod coloring;
+mod comment_display;
 mod comment_vim;
 mod comments;
 mod commits;

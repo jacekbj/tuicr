@@ -1259,7 +1259,8 @@ impl App {
             0
         };
         for summary in &self.forge_review_summaries {
-            height += crate::forge::remote_comments::summary_display_lines(summary);
+            height +=
+                crate::forge::remote_comments::summary_display_lines(summary, &self.remote_display);
         }
         for comment in &self.session.review_comments {
             height += Self::comment_display_lines(comment, self.diff_state.viewport_width);
@@ -1275,7 +1276,7 @@ impl App {
                 if self.remote_thread_render_decision(thread).is_none() {
                     continue;
                 }
-                height += thread_display_lines(thread);
+                height += thread_display_lines(thread, &self.remote_display);
             }
         }
         if self.input_mode == InputMode::Comment
@@ -1342,7 +1343,8 @@ impl App {
                     RemoteCommentSide::Right => LineSide::New,
                     RemoteCommentSide::Left => LineSide::Old,
                 };
-                *map.entry((line, side)).or_default() += thread_display_lines(thread);
+                *map.entry((line, side)).or_default() +=
+                    thread_display_lines(thread, &self.remote_display);
             }
             map
         };
@@ -1366,6 +1368,7 @@ impl App {
         for thread_idx in self.remote_threads_outside_hunks(file) {
             comment_lines += crate::forge::remote_comments::thread_display_lines(
                 &self.forge_review_threads[thread_idx],
+                &self.remote_display,
             );
         }
 

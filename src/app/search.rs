@@ -219,7 +219,7 @@ impl App {
         };
         let mut matches = Vec::new();
         let mut pr_info_lines = None;
-        let mut last_thread_match: Option<(usize, bool)> = None;
+        let mut last_thread_match: Option<((usize, usize), bool)> = None;
         for line_idx in 0..self.line_annotations.len() {
             let matched = match self.line_annotations.get(line_idx) {
                 Some(AnnotatedLine::SideBySideLine {
@@ -238,12 +238,17 @@ impl App {
                             .filter_map(|idx| idx.and_then(|idx| hunk.lines.get(idx)))
                             .any(|line| needle.is_match(&line.content))
                     }),
-                Some(AnnotatedLine::RemoteThreadLine { thread_idx, .. }) => match last_thread_match
-                {
-                    Some((last_idx, last_matched)) if last_idx == *thread_idx => last_matched,
+                Some(AnnotatedLine::RemoteThreadLine {
+                    thread_idx,
+                    comment_idx,
+                }) => match last_thread_match {
+                    Some((last, last_matched)) if last == (*thread_idx, *comment_idx) => {
+                        last_matched
+                    }
                     _ => {
-                        let matched = self.thread_matches_search(*thread_idx, needle);
-                        last_thread_match = Some((*thread_idx, matched));
+                        let matched =
+                            self.thread_comment_matches_search(*thread_idx, *comment_idx, needle);
+                        last_thread_match = Some(((*thread_idx, *comment_idx), matched));
                         matched
                     }
                 },
@@ -259,15 +264,25 @@ impl App {
         self.search_matches = matches;
     }
 
-    fn thread_matches_search(&self, thread_idx: usize, needle: &SearchPattern) -> bool {
+    /// Rows of a remote thread match per comment: the rows of a comment whose
+    /// raw body matches (a folded comment matches on its full text, so a hit
+    /// lands on its stub), and every row when the thread's `github <path>`
+    /// label matches. Comments by hidden authors have no rows, so they never
+    /// match.
+    fn thread_comment_matches_search(
+        &self,
+        thread_idx: usize,
+        comment_idx: usize,
+        needle: &SearchPattern,
+    ) -> bool {
         let Some(thread) = self.forge_review_threads.get(thread_idx) else {
             return false;
         };
         needle.is_match(&format!("github {}", thread.path))
             || thread
                 .comments
-                .iter()
-                .any(|comment| needle.is_match(&comment.body))
+                .get(comment_idx)
+                .is_some_and(|comment| needle.is_match(&comment.body))
     }
 
     pub fn clear_search_highlight(&mut self) {

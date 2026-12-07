@@ -1,4 +1,5 @@
 use super::*;
+use crate::forge::remote_comments::RemoteCommentDisplay;
 
 impl App {
     /// Ensure the file line count cache is populated for a given file.
@@ -122,7 +123,8 @@ impl App {
                 .push(AnnotatedLine::ReviewCommentsHeader);
         }
         for (summary_idx, summary) in self.forge_review_summaries.iter().enumerate() {
-            let summary_lines = crate::forge::remote_comments::summary_display_lines(summary);
+            let summary_lines =
+                crate::forge::remote_comments::summary_display_lines(summary, &self.remote_display);
             for _ in 0..summary_lines {
                 self.line_annotations
                     .push(AnnotatedLine::RemoteReviewSummaryLine { summary_idx });
@@ -142,11 +144,16 @@ impl App {
             if thread.line.is_some() || self.remote_thread_render_decision(thread).is_none() {
                 continue;
             }
-            Self::push_remote_thread_annotations(&mut self.line_annotations, thread_idx, thread);
+            Self::push_remote_thread_annotations(
+                &mut self.line_annotations,
+                thread_idx,
+                thread,
+                &self.remote_display,
+            );
         }
 
         if let Some(info) = &self.pr_info
-            && !info.issue_comments.is_empty()
+            && self.has_visible_issue_comments()
         {
             if !self.is_single_file_view {
                 self.line_annotations
@@ -156,6 +163,7 @@ impl App {
                 let comment_lines = crate::ui::pr_info_panel::issue_comment_display_lines(
                     comment,
                     self.diff_state.viewport_width,
+                    &self.remote_display,
                 );
                 for _ in 0..comment_lines {
                     self.line_annotations
@@ -223,6 +231,7 @@ impl App {
                     &mut self.line_annotations,
                     thread_idx,
                     &self.forge_review_threads[thread_idx],
+                    &self.remote_display,
                 );
             }
 
@@ -337,6 +346,7 @@ impl App {
                                 path,
                                 &self.forge_review_threads,
                                 &remote_index,
+                                &self.remote_display,
                                 self.diff_state.viewport_width,
                                 commit_set.as_ref(),
                             );
@@ -351,6 +361,7 @@ impl App {
                                 path,
                                 &self.forge_review_threads,
                                 &remote_index,
+                                &self.remote_display,
                                 self.diff_state.viewport_width,
                                 commit_set.as_ref(),
                             );
@@ -535,8 +546,11 @@ impl App {
         annotations: &mut Vec<AnnotatedLine>,
         thread_idx: usize,
         thread: &crate::forge::remote_comments::RemoteReviewThread,
+        display: &RemoteCommentDisplay,
     ) {
-        for comment_idx in crate::forge::remote_comments::thread_display_comment_indices(thread) {
+        for comment_idx in
+            crate::forge::remote_comments::thread_display_comment_indices(thread, display)
+        {
             annotations.push(AnnotatedLine::RemoteThreadLine {
                 thread_idx,
                 comment_idx,
@@ -544,10 +558,12 @@ impl App {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn push_remote_threads(
         annotations: &mut Vec<AnnotatedLine>,
         threads: &[crate::forge::remote_comments::RemoteReviewThread],
         index: &RemoteThreadIndex,
+        display: &RemoteCommentDisplay,
         path: &std::path::Path,
         line: u32,
         side: LineSide,
@@ -560,7 +576,7 @@ impl App {
         };
         for thread_idx in thread_indices {
             if let Some(thread) = threads.get(*thread_idx) {
-                Self::push_remote_thread_annotations(annotations, *thread_idx, thread);
+                Self::push_remote_thread_annotations(annotations, *thread_idx, thread, display);
             }
         }
     }
@@ -576,6 +592,7 @@ impl App {
         path: &std::path::Path,
         remote_threads: &[crate::forge::remote_comments::RemoteReviewThread],
         remote_index: &RemoteThreadIndex,
+        display: &RemoteCommentDisplay,
         viewport_width: usize,
         commit_set: Option<&std::collections::HashSet<String>>,
     ) {
@@ -603,6 +620,7 @@ impl App {
                     annotations,
                     remote_threads,
                     remote_index,
+                    display,
                     path,
                     old_ln,
                     LineSide::Old,
@@ -624,6 +642,7 @@ impl App {
                     annotations,
                     remote_threads,
                     remote_index,
+                    display,
                     path,
                     new_ln,
                     LineSide::New,
@@ -643,6 +662,7 @@ impl App {
         path: &std::path::Path,
         remote_threads: &[crate::forge::remote_comments::RemoteReviewThread],
         remote_index: &RemoteThreadIndex,
+        display: &RemoteCommentDisplay,
         viewport_width: usize,
         commit_set: Option<&std::collections::HashSet<String>>,
     ) {
@@ -679,6 +699,7 @@ impl App {
                                 annotations,
                                 remote_threads,
                                 remote_index,
+                                display,
                                 path,
                                 ln,
                                 side,
@@ -746,6 +767,7 @@ impl App {
                                 annotations,
                                 remote_threads,
                                 remote_index,
+                                display,
                                 path,
                                 old_ln,
                                 LineSide::Old,
@@ -765,6 +787,7 @@ impl App {
                                 annotations,
                                 remote_threads,
                                 remote_index,
+                                display,
                                 path,
                                 new_ln,
                                 LineSide::New,
@@ -798,6 +821,7 @@ impl App {
                             annotations,
                             remote_threads,
                             remote_index,
+                            display,
                             path,
                             new_ln,
                             LineSide::New,

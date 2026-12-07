@@ -1,0 +1,113 @@
+{
+ "data": {
+  "repository": {
+   "pullRequest": {
+    "reviewThreads": {
+     "pageInfo": {
+      "hasNextPage": false,
+      "endCursor": null
+     },
+     "nodes": [
+      {
+       "id": "PRRT_1",
+       "isResolved": false,
+       "isOutdated": false,
+       "path": "README.md",
+       "line": 2,
+       "originalLine": 2,
+       "diffSide": "RIGHT",
+       "comments": {
+        "nodes": [
+         {
+          "id": "PRRC_1",
+          "body": "remote open thread: please reword",
+          "author": {
+           "login": "bob"
+          },
+          "createdAt": "2026-01-02T04:00:00Z",
+          "url": "https://github.com/octo/demo/pull/1#discussion_PRRC_1"
+         }
+        ]
+       }
+      },
+      {
+       "id": "PRRT_2",
+       "isResolved": false,
+       "isOutdated": false,
+       "path": "README.md",
+       "line": 3,
+       "originalLine": 3,
+       "diffSide": "RIGHT",
+       "comments": {
+        "nodes": [
+         {
+          "id": "PRRC_2",
+          "body": "<!-- coderabbit-ai-generated:v1 -->\n**<picture><img alt=\"Major\" src=\"https://example.com/badge-major.svg\"></picture> Major** · **Functional Correctness** · **Quick win**\n\n**Reword the greeting**\n\nThe greeting reads oddly.\n\n<details>\n<summary>🤖 Prompt for AI Agents</summary>\n\nSECRET-PROMPT-TEXT\n</details>",
+          "author": {
+           "login": "coderabbitai"
+          },
+          "createdAt": "2026-01-02T04:00:00Z",
+          "url": "https://github.com/octo/demo/pull/1#discussion_PRRC_2"
+         }
+        ]
+       }
+      },
+      {
+       "id": "PRRT_3",
+       "isResolved": false,
+       "isOutdated": false,
+       "path": "src/greet.rs",
+       "line": 1,
+       "originalLine": 1,
+       "diffSide": "RIGHT",
+       "comments": {
+        "nodes": [
+         {
+          "id": "PRRC_3",
+          "body": "human root: greet needs a doc comment",
+          "author": {
+           "login": "bob"
+          },
+          "createdAt": "2026-01-02T04:00:00Z",
+          "url": "https://github.com/octo/demo/pull/1#discussion_PRRC_3"
+         },
+         {
+          "id": "PRRC_4",
+          "body": "SONAR-REPLY: quality gate failed",
+          "author": {
+           "login": "sonarcloud[bot]"
+          },
+          "createdAt": "2026-01-02T04:00:00Z",
+          "url": "https://github.com/octo/demo/pull/1#discussion_PRRC_4"
+         }
+        ]
+       }
+      },
+      {
+       "id": "PRRT_4",
+       "isResolved": false,
+       "isOutdated": false,
+       "path": "src/greet.rs",
+       "line": 2,
+       "originalLine": 2,
+       "diffSide": "RIGHT",
+       "comments": {
+        "nodes": [
+         {
+          "id": "PRRC_5",
+          "body": "SONAR-ONLY: code smell",
+          "author": {
+           "login": "sonarcloud[bot]"
+          },
+          "createdAt": "2026-01-02T04:00:00Z",
+          "url": "https://github.com/octo/demo/pull/1#discussion_PRRC_5"
+         }
+        ]
+       }
+      }
+     ]
+    }
+   }
+  }
+ }
+}

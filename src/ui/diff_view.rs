@@ -489,6 +489,7 @@ pub(super) fn render_remote_threads_outside_hunks(
             thread,
             muted,
             app.forge_kind(),
+            &app.remote_display,
             |comment| app.remote_comment_is_new(comment),
         ) {
             let indicator = cursor_indicator(*line_idx, current_line_idx);
@@ -1461,6 +1462,7 @@ pub(super) fn append_review_comments_section<'a>(
             &app.theme,
             summary,
             app.forge_kind(),
+            &app.remote_display,
             app.remote_summary_is_new(summary),
         );
         push_with_indicator(lines, line_idx, current_line_idx, &app.theme, rows);
@@ -1524,6 +1526,7 @@ pub(super) fn append_review_comments_section<'a>(
             thread,
             muted,
             app.forge_kind(),
+            &app.remote_display,
             |comment| app.remote_comment_is_new(comment),
         );
         push_with_indicator(lines, line_idx, current_line_idx, &app.theme, rows);

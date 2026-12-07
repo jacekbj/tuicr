@@ -7,6 +7,78 @@ don't conflict with it.
 
 Each entry says what changed, how to use it, and where it landed.
 
+## 2026-12-04: Collapse or hide noisy bot PR comments
+
+Merged into `main` directly, without a PR.
+
+- Upstream draws every remote PR comment in full, so a review bot such as
+  CodeRabbit buries the human discussion under walkthroughs, prompts and
+  badges.
+- A new `comment_authors` config table maps a login to `"collapse"` or
+  `"hide"`, matching ignoring case and a trailing `[bot]`. Unset, it is
+  `{ coderabbitai = "collapse" }`; setting it replaces that default, and `{}`
+  turns it off. It covers review thread comments and replies, review
+  summaries and PR conversation comments.
+- A collapsed comment keeps its header and shows its first meaningful line
+  (HTML comments, tag-only and image-only lines, image badges, GitHub alert
+  markers and CodeRabbit's severity line, `Major · …` or `_⚠️ Potential
+  issue_ | _🟠 Major_`, skipped, so the stub is the finding's title; quote and
+  heading markers, tags, inline images and emphasis dropped, backtick code
+  kept as written), then `… N more lines (za to unfold)`, N counting every
+  other line. Bodies under three lines, trailing blank lines not counted,
+  never fold. `za` folds or unfolds the comment at the cursor (also from the
+  diff line threads hang off, taking the first bot comment drawn there), `zo`
+  only unfolds, `zc` only folds, `zR` / `zr` unfold every one and `zM` / `zm`
+  fold them back. These replace the old fall-through of each second key
+  (`zR` to `R`, `zr` to `r` marking the file reviewed, `zc` to `c`). `zR`'s
+  message counts only the comments on screen. Unfolding lasts for the
+  session only.
+- A hidden comment is not drawn: in a mixed thread only its own comments go,
+  and a thread, summary or PR comment of hidden authors only disappears with
+  its section header if nothing else is left. The status bar shows
+  ` N comments hidden (login) `, counting only what `:set hiddenauthors`
+  would bring on screen (not threads on collapsed files, or on other files
+  in single-file view); `:set hiddenauthors` (or
+  `:comments showhidden`), `:set nohiddenauthors` and `:set hiddenauthors!`
+  show or hide them for the session.
+- `m` / `M` stop on folded comments and skip hidden ones, and now stop on PR
+  conversation comments too (upstream skips them), so a folded CodeRabbit
+  walkthrough is a stop. The comments navigator lists conversation comments
+  as `conversation` and, after every drawn entry, the hidden ones dimmed and
+  tagged ` · hidden`. `:summary`'s All scope lists hidden entries the same
+  way. `Enter` on a hidden entry in either says how to show it, and so does
+  `s` in the navigator. Hidden authors never count as new, and `s` never
+  drops the seen mark of a comment that cannot be new (a hidden author's or
+  your own), so dropping a hide rule later does not bring it back as new.
+  `s` on a conversation comment with no id says it cannot be marked. Export
+  (`y`, `:clip`, `--stdout`) and `Y` keep the full text. `/` matches a
+  folded comment on its full text (now per comment, so a hit lands on the
+  matching reply rather than the thread root) and never matches a hidden
+  one.
+- Fold and hide changes keep the cursor on the same row by identity, not by
+  index, so it does not jump when rows above it come or go, nor when a
+  thread's closing rule moves to a reply that was just shown or hidden. `za`
+  keeps the comment's header on its screen row, and a view `zt` / `zz` left
+  with empty space past the end is not snapped back.
+- A diff row's remote threads now match only on a line number the row has
+  on the thread's side, so a file-level thread (no line) no longer counts as
+  hanging off every deleted (or, left side, added) line for `za` and `Y`.
+- Left out on purpose: folding human comments or folding by length;
+  auto-unfolding a search hit; revealing a single hidden comment from
+  `:summary` or the navigator; per-forge rules. Hidden navigator entries sit
+  at the end of the list, not where they would draw. Under `:set minimal` the
+  hidden count shows only when the status bar does (with a message or in
+  another mode); the navigator still lists the hidden entries.
+- Docs: `docs/CONFIG.md`, `docs/GITHUB.md`, `docs/KEYBINDINGS.md`,
+  `docs/INTERNALS.md`, the `?` help. Tests: e2e
+  `pr/bot_comments_folded_and_hidden` (new, fixture variant `bot_comments`);
+  unit tests in `src/app/tests/comment_display_tests.rs` (new),
+  `src/forge/remote_comments.rs`, `src/ui/comment_panel.rs`,
+  `src/ui/pr_info_panel.rs`, `src/ui/row_height.rs`, `src/ui/status_bar.rs`,
+  `src/config/mod.rs`, `src/app/tests/default_keys_tests.rs`,
+  `src/handler.rs`, `src/input/action.rs`, and the updated message in
+  `src/app/tests/seen_tests.rs`.
+
 ## 2026-12-03: `[` / `]` jump to hunks still to review
 
 Merged into `main` directly, without a PR.

@@ -636,6 +636,35 @@ fn should_position_the_cursor_line_with_the_z_prefix() {
     assert_eq!(offsets.len(), 3, "the fixture must tell the three apart");
 }
 
+/// `za`, `zo`, `zc`, `zR`/`zr` and `zM`/`zm` fold PR comments (see
+/// `comment_display_tests`). Before them, each fell through to its second
+/// key (`zR` to `R`, `zr` to `r` marking the file reviewed, `zc` to `c`
+/// starting a comment, ...); outside a PR they only warn now.
+#[test]
+fn should_not_fall_through_to_the_second_key_after_z() {
+    for keys in ["za", "zo", "zc", "zR", "zr", "zM", "zm"] {
+        let mut app = review();
+        app.next_hunk();
+        app.next_comment();
+        let before = position(&app);
+        let session = serde_json::to_string(&app.session).expect("session json");
+
+        press(&mut app, keys);
+
+        assert_eq!(position(&app), before, "{keys} moved the cursor");
+        assert_eq!(
+            serde_json::to_string(&app.session).expect("session json"),
+            session,
+            "{keys} changed the review"
+        );
+        assert_eq!(
+            app.message.as_ref().map(|m| m.content.as_str()),
+            Some("Folding applies to PR comments"),
+            "{keys}"
+        );
+    }
+}
+
 #[test]
 fn should_save_export_and_quit_on_zz() {
     let _reviews = isolated_reviews();

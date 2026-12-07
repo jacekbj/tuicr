@@ -120,6 +120,11 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> bool {
             KeyCode::Char('z') => Some(Action::CenterCursor),
             KeyCode::Char('t') => Some(Action::CursorToTop),
             KeyCode::Char('b') => Some(Action::CursorToBottom),
+            KeyCode::Char('a') => Some(Action::ToggleCommentFold),
+            KeyCode::Char('o') => Some(Action::UnfoldComment),
+            KeyCode::Char('c') => Some(Action::FoldComment),
+            KeyCode::Char('R' | 'r') => Some(Action::UnfoldAllComments),
+            KeyCode::Char('M' | 'm') => Some(Action::FoldAllComments),
             _ => None,
         }
     } else if std::mem::take(&mut prefix.shift_z) {
@@ -453,6 +458,11 @@ fn handle_mode_independent_action(app: &mut App, invocation: &Invocation) -> boo
         }
         Action::CommentsAll => set_remote_comments_visibility(app, PrCommentsVisibility::All),
         Action::CommentsHide => set_remote_comments_visibility(app, PrCommentsVisibility::Hide),
+        Action::ShowHiddenAuthors => app.set_show_hidden_authors(true),
+        Action::HideHiddenAuthors => app.set_show_hidden_authors(false),
+        Action::ToggleHiddenAuthors => app.toggle_show_hidden_authors(),
+        Action::UnfoldAllComments => app.unfold_all_comments(),
+        Action::FoldAllComments => app.fold_all_comments(),
         _ => return false,
     }
     true
@@ -2239,6 +2249,9 @@ fn handle_shared_normal_action(app: &mut App, action: Action) {
         Action::ToggleReviewed => app.toggle_reviewed(),
         Action::ToggleHunkReviewed => app.toggle_hunk_reviewed(),
         Action::ToggleSeen => app.toggle_seen_at_cursor(),
+        Action::ToggleCommentFold => app.toggle_comment_fold_at_cursor(),
+        Action::UnfoldComment => app.set_comment_fold_at_cursor(true),
+        Action::FoldComment => app.set_comment_fold_at_cursor(false),
         Action::MarkAllSeen => app.mark_all_remote_seen(),
         Action::ToggleFocus => {
             let has_selector = app.has_inline_commit_selector();
@@ -2428,6 +2441,26 @@ mod command_tests {
             ParsedCommand::Run(invocation) => Some(invocation),
             ParsedCommand::Theme(_) | ParsedCommand::File(_) => None,
         }
+    }
+
+    #[test]
+    fn parses_hidden_author_commands() {
+        assert_eq!(
+            runs("set hiddenauthors"),
+            Some(Action::ShowHiddenAuthors.into())
+        );
+        assert_eq!(
+            runs("comments showhidden"),
+            Some(Action::ShowHiddenAuthors.into())
+        );
+        assert_eq!(
+            runs("set nohiddenauthors"),
+            Some(Action::HideHiddenAuthors.into())
+        );
+        assert_eq!(
+            runs("set hiddenauthors!"),
+            Some(Action::ToggleHiddenAuthors.into())
+        );
     }
 
     #[test]

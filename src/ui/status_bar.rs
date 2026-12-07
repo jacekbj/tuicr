@@ -419,6 +419,14 @@ pub fn render_status_bar(frame: &mut Frame, app: &App, area: Rect) {
                     .add_modifier(Modifier::BOLD),
             ));
         }
+        // Comments `comment_authors` hides, so nothing is out of sight
+        // without a trace; `:set hiddenauthors` draws them.
+        if let Some((count, logins)) = app.hidden_remote_comment_summary() {
+            spans.push(Span::styled(
+                hidden_comments_label(count, &logins),
+                styles::dim_style(theme),
+            ));
+        }
         spans.push(hints_span);
         if app.input_mode == InputMode::Normal
             && app.message.is_none()
@@ -597,6 +605,17 @@ fn completion_window_start(selected: usize, match_count: usize, visible_rows: us
         .min(match_count.saturating_sub(visible_rows))
 }
 
+/// ` 3 comments hidden (sonarcloud, snyk, +1) `: the count and at most two
+/// logins, so the span leaves room for the hints.
+fn hidden_comments_label(count: usize, logins: &[String]) -> String {
+    let noun = if count == 1 { "comment" } else { "comments" };
+    let mut names: Vec<String> = logins.iter().take(2).cloned().collect();
+    if logins.len() > 2 {
+        names.push(format!("+{}", logins.len() - 2));
+    }
+    format!(" {count} {noun} hidden ({}) ", names.join(", "))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -607,6 +626,24 @@ mod tests {
             message_type,
             expires_at: None,
         }
+    }
+
+    #[test]
+    fn should_label_hidden_comments_with_at_most_two_logins() {
+        let logins =
+            |names: &[&str]| -> Vec<String> { names.iter().map(|name| name.to_string()).collect() };
+        assert_eq!(
+            hidden_comments_label(1, &logins(&["a"])),
+            " 1 comment hidden (a) "
+        );
+        assert_eq!(
+            hidden_comments_label(3, &logins(&["a", "b"])),
+            " 3 comments hidden (a, b) "
+        );
+        assert_eq!(
+            hidden_comments_label(5, &logins(&["a", "b", "c", "d"])),
+            " 5 comments hidden (a, b, +2) "
+        );
     }
 
     #[test]

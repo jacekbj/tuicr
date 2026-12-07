@@ -83,6 +83,56 @@ collapsed says how many of its threads are new (`· 2 comments (1 new)`).
 Forges that report comment ids (GitHub, GitLab and others) get the tags; a comment without an
 id or URL is never tagged.
 
+### Bot comments: collapse or hide
+
+Review bots post long comments. The `comment_authors` table in the config
+([CONFIG.md](CONFIG.md#options)) says, per login, whether a comment is folded to a stub or not
+drawn at all:
+
+```toml
+comment_authors = { coderabbitai = "collapse", "sonarcloud[bot]" = "hide" }
+```
+
+- With no `comment_authors` key, `coderabbitai = "collapse"` applies. Setting the key replaces that
+  default rather than adding to it: list `coderabbitai = "collapse"` again to keep it, or write
+  `comment_authors = {}` to turn folding off.
+- Logins match ignoring case and a trailing `[bot]`, so `coderabbitai` matches
+  `coderabbitai[bot]` and `CodeRabbitAI`.
+- A **collapsed** comment (review thread comment or reply, review summary, or PR conversation
+  comment) keeps its header and shows its first meaningful line, then
+  `… N more lines (za to unfold)`. Finding that line skips HTML comments, lines of only HTML tags
+  or images, image badges, CodeRabbit's severity line (`Major · Functional Correctness · …`, or
+  `_⚠️ Potential issue_ | _🟠 Major_`, so the stub is the finding's title) and GitHub alert
+  markers (`> [!NOTE]`); quote and heading markers, tags, inline images and emphasis are dropped
+  from the line, but backtick code is kept as written (`Vec<u8>`, `__init__`). N counts every
+  other line of the body, blank and markup lines included. Bodies under three lines (trailing
+  blank lines not counted) are never folded.
+- `za` folds or unfolds the comment at the cursor (on a thread's closing line, or on the diff line
+  threads hang off, the first bot comment drawn under it); `zo` only unfolds and `zc` only folds.
+  `zR` (or `zr`) unfolds every bot comment, `zM` (or `zm`) folds them all again; `zR`'s message
+  counts only the comments on screen. What you unfold stays unfolded until tuicr exits; nothing is
+  saved.
+- A **hidden** comment is not drawn. In a thread with other authors only the hidden author's
+  comments go; the first comment left takes the thread header. A thread, review summary or PR
+  comment of hidden authors only disappears, and a section header with nothing left to show goes
+  with it. The status bar counts what is hidden (`2 comments hidden (sonarcloud)`), leaving out
+  threads that would not draw anyway: those `:comments` hides, and those on files that are
+  collapsed (reviewed, generated, `Space`) or, in single-file view, not shown. Under
+  `:set minimal` the status bar is blank while idle, so the count shows only with a message or in
+  another mode; the comments navigator still lists what is hidden.
+- `:set hiddenauthors` (or `:comments showhidden`) draws hidden comments for the session,
+  `:set nohiddenauthors` hides them again, `:set hiddenauthors!` toggles.
+- Comments by hidden authors never count as new, shown or not, and `s` leaves their seen marks
+  alone (as it does for your own). Folded ones count as usual.
+- `m` / `M` stop on folded comments, PR conversation comments included (a folded walkthrough is
+  a stop), and skip hidden ones. The comments navigator lists PR conversation comments as
+  `conversation`, and after every drawn entry the hidden ones, dimmed and tagged ` · hidden`;
+  `Enter` or `s` on one says how to show it. `:summary` (All scope) lists hidden entries in full, dimmed
+  and tagged ` · hidden`.
+- Copying the review (`y`, `:clip`, `--stdout`) and `Y` on a folded comment keep the full text.
+- `/` matches a folded comment on its full text and lands on its stub; it never matches a hidden
+  comment.
+
 ## Troubleshooting
 
 - **`GitHub integration requires gh`**: install the GitHub CLI and run `gh auth login`.

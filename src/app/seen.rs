@@ -3,9 +3,12 @@
 //! A remote comment is new until it is marked seen, and again once its body
 //! changes. Marks live in `ReviewSession::seen_remote_comments` (comment id to
 //! body fingerprint), so they survive restarts and carry over to new heads.
-//! The viewer's own comments never count as new. Marking is explicit only:
+//! The viewer's own comments never count as new, and neither do comments by
+//! authors `comment_authors` hides (shown or not, so the count stays put
+//! when `:set hiddenauthors` flips). Marking is explicit only:
 //! `s` toggles the item at the cursor, `:seen all` marks everything.
 
+use super::comments::HIDDEN_AUTHORS_NOT_DRAWN;
 use super::*;
 use crate::forge::remote_comments::{
     RemoteReviewComment, RemoteReviewSummary, RemoteReviewThread, body_fingerprint,
@@ -35,9 +38,16 @@ impl App {
         }
     }
 
-    fn remote_body_is_new(&self, key: &str, author: Option<&str>, body: &str) -> bool {
+    /// Whether a comment could count as new at all: it has a key, is not the
+    /// viewer's own, and its author is not hidden.
+    fn remote_body_can_be_new(&self, key: &str, author: Option<&str>) -> bool {
         !key.is_empty()
             && !self.is_own_remote_comment(author)
+            && !self.remote_display.author_hidden(author)
+    }
+
+    fn remote_body_is_new(&self, key: &str, author: Option<&str>, body: &str) -> bool {
+        self.remote_body_can_be_new(key, author)
             && self
                 .session
                 .seen_remote_comments
@@ -119,7 +129,14 @@ impl App {
     /// `s` in the comment navigator: toggle the selected remote item.
     pub fn toggle_seen_of_selected_navigator_item(&mut self) {
         let items = self.build_comment_navigator_items();
-        let target = match items.get(self.comment_navigator_state.selected()) {
+        let selected = items.get(self.comment_navigator_state.selected());
+        if selected.is_some_and(|item| {
+            matches!(item.kind, CommentNavigatorKind::Remote { hidden: true, .. })
+        }) {
+            self.set_warning(HIDDEN_AUTHORS_NOT_DRAWN);
+            return;
+        }
+        let target = match selected {
             Some(CommentNavigatorItem {
                 key: CommentNavigatorKey::Remote { thread_idx },
                 ..
@@ -128,6 +145,10 @@ impl App {
                 key: CommentNavigatorKey::RemoteReview { summary_idx },
                 ..
             }) => SeenTarget::Summary(*summary_idx),
+            Some(CommentNavigatorItem {
+                key: CommentNavigatorKey::IssueComment { comment_idx },
+                ..
+            }) => SeenTarget::IssueComment(*comment_idx),
             _ => {
                 self.set_warning("Select a remote comment to mark it seen");
                 return;
@@ -153,25 +174,38 @@ impl App {
 
     /// Mark every comment of `target` seen when any of them is new, else mark
     /// them all new again (to undo a mark, or to flag something to come back
-    /// to).
+    /// to). Marks of comments that can never count as new (the viewer's own,
+    /// hidden authors') are left alone, so a hide rule dropped later does not
+    /// bring them back as new.
     pub fn toggle_seen(&mut self, target: SeenTarget) {
-        let Some((marks, was_new)) = self.seen_marks(target) else {
+        let Some((marks, was_new)) = self
+            .seen_marks(target)
+            .filter(|(marks, _)| !marks.is_empty())
+        else {
+            self.set_warning("This comment has no id, so it cannot be marked seen");
             return;
         };
         if was_new {
-            for (key, fingerprint) in marks {
-                self.session.seen_remote_comments.insert(key, fingerprint);
+            for mark in marks {
+                self.session
+                    .seen_remote_comments
+                    .insert(mark.key, mark.fingerprint);
             }
             self.set_message("Marked seen");
         } else {
-            for (key, _) in marks {
+            let removable: Vec<String> = marks
+                .into_iter()
+                .filter(|mark| mark.can_be_new)
+                .map(|mark| mark.key)
+                .collect();
+            if removable.is_empty() {
+                self.set_message("Your own comments and hidden authors never count as new");
+                return;
+            }
+            for key in removable {
                 self.session.seen_remote_comments.remove(&key);
             }
-            if self.seen_marks(target).is_some_and(|(_, is_new)| is_new) {
-                self.set_message("Marked new");
-            } else {
-                self.set_message("Your own comments never count as new");
-            }
+            self.set_message("Marked new");
         }
         self.dirty = true;
     }
@@ -188,6 +222,7 @@ impl App {
             .into_iter()
             .filter_map(|target| self.seen_marks(target))
             .flat_map(|(marks, _)| marks)
+            .map(|mark| (mark.key, mark.fingerprint))
             .collect();
         self.session.seen_remote_comments.extend(marks);
         self.dirty = true;
@@ -208,10 +243,15 @@ impl App {
             .collect()
     }
 
-    /// The `(key, fingerprint)` marks that make `target` seen, and whether it
-    /// is new now. `None` when the target is gone or has nothing to key on.
-    fn seen_marks(&self, target: SeenTarget) -> Option<(Vec<(String, String)>, bool)> {
-        let mark = |key: &str, body: &str| (key.to_string(), body_fingerprint(body));
+    /// The marks that make `target` seen, and whether it is new now. `None`
+    /// when the target is gone or (a conversation comment) has nothing to
+    /// key on; a thread's or summary's comments without an id are left out.
+    fn seen_marks(&self, target: SeenTarget) -> Option<(Vec<SeenMark>, bool)> {
+        let mark = |key: &str, author: Option<&str>, body: &str| SeenMark {
+            key: key.to_string(),
+            fingerprint: body_fingerprint(body),
+            can_be_new: self.remote_body_can_be_new(key, author),
+        };
         match target {
             SeenTarget::Thread(idx) => {
                 let thread = self.forge_review_threads.get(idx)?;
@@ -219,14 +259,14 @@ impl App {
                     .comments
                     .iter()
                     .filter(|comment| !comment.id.is_empty())
-                    .map(|comment| mark(&comment.id, &comment.body))
+                    .map(|comment| mark(&comment.id, comment.author.as_deref(), &comment.body))
                     .collect();
                 Some((marks, self.remote_thread_is_new(thread)))
             }
             SeenTarget::Summary(idx) => {
                 let summary = self.forge_review_summaries.get(idx)?;
                 let marks = (!summary.id.is_empty())
-                    .then(|| mark(&summary.id, &summary.body))
+                    .then(|| mark(&summary.id, summary.author.as_deref(), &summary.body))
                     .into_iter()
                     .collect();
                 Some((marks, self.remote_summary_is_new(summary)))
@@ -235,10 +275,18 @@ impl App {
                 let comment = self.pr_info.as_ref()?.issue_comments.get(idx)?;
                 let key = comment.seen_key()?;
                 Some((
-                    vec![mark(key, &comment.body)],
+                    vec![mark(key, comment.author.as_deref(), &comment.body)],
                     self.issue_comment_is_new(comment),
                 ))
             }
         }
     }
+}
+
+/// One comment's seen mark: its key and body fingerprint, and whether it
+/// could count as new at all (see `remote_body_can_be_new`).
+struct SeenMark {
+    key: String,
+    fingerprint: String,
+    can_be_new: bool,
 }

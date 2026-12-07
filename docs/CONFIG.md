@@ -81,6 +81,9 @@ comment_types = [
   { id = "nit", label = "nitpick", definition = "small optional tweaks", color = "#d19a66" },
 ]
 
+# Fold or hide PR comments by author (top level, so before the first [section]).
+comment_authors = { coderabbitai = "collapse", "sonarcloud[bot]" = "hide" }
+
 [ignore_whitespace_overrides] # only used with ignore_whitespace = "auto"
 rs = false                    # keep Rust whitespace changes
 custom = true                 # ignore whitespace in *.custom files
@@ -127,6 +130,7 @@ count = true
 | `show_pr_checks`           | `false`      | Whether PR CI checks are fetched and shown. Set to `true` to include GitHub check rollups.                                                           |
 | `show_pr_comments`         | `true`       | Whether PR conversation comments are fetched and shown. Set to `false` to skip PR comments.                                                         |
 | `pr_comments_visibility`   | `unresolved` | Default visibility for PR review comment threads: `unresolved` (default), `all` (resolved/outdated threads shown muted), or `hide`. Seeds each review that starts at the default; `:comments` still switches mid-session and a restored session keeps its saved visibility. |
+| `comment_authors`          | `{ coderabbitai = "collapse" }` | PR comments by these logins: `"collapse"` folds them to their first meaningful line and a `… N more lines` marker (`za` unfolds), `"hide"` does not draw them (`:set hiddenauthors` shows them). Logins match ignoring case and a trailing `[bot]`. Setting the key replaces the default rather than adding to it, so list `coderabbitai = "collapse"` again to keep it; `{}` turns it off. An invalid entry is skipped with a startup warning. See [GITHUB.md](GITHUB.md#bot-comments-collapse-or-hide). |
 | `show_commits`             | `true`       | Whether the inline commit selector pane is shown when a multi-commit review opens, including reviews opened later from the selector or a PR. Toggle it for the current review with `<leader>s` or `:set commits!`. |
 | `show_reviewed`            | `true`       | Whether files already marked reviewed appear in the file tree and the diff. Set `false` to start a session showing only what is left. Toggle with `:set reviewed!`. |
 | `mouse`                    | `true`       | Wheel scrolling, clicks, and drag-to-select.                                                                                                               |

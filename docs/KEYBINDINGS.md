@@ -21,8 +21,8 @@ Full reference. Press `?` inside tuicr for an in-app version of this list.
 | `{` / `}` | Jump to previous / next file |
 | `<leader>p` | Open the file picker (see below) |
 | `[` / `]` | Jump to previous / next hunk still to review, skipping hunks marked with `R` and reviewed files (`:prev-hunk` / `:next-hunk` stop on every hunk shown, marked or not) |
-| `m` / `M` | Jump to next / previous comment |
-| `/` | Search within diff (case-insensitive regex); matches on diff content are highlighted and the status bar shows the `[current/total]` position (headers, comments, and PR info are searchable but not highlighted) |
+| `m` / `M` | Jump to next / previous comment, PR conversation comments included; they stop on folded bot comments and skip comments by hidden authors |
+| `/` | Search within diff (case-insensitive regex); matches on diff content are highlighted and the status bar shows the `[current/total]` position (headers, comments, and PR info are searchable but not highlighted). A folded bot comment matches on its full text (the hit lands on its stub); a comment by a hidden author never matches |
 | `n` / `N` | Next / previous search match (wraps around) |
 | `Esc` | Clear search-match highlighting; the pattern is kept so `n` / `N` still work |
 | `Enter` | Expand or collapse hidden context between hunks |
@@ -30,6 +30,9 @@ Full reference. Press `?` inside tuicr for an in-app version of this list.
 | `zt` | Scroll cursor to top of screen |
 | `zz` | Center cursor on screen |
 | `zb` | Scroll cursor to bottom of screen |
+| `za` | Fold or unfold the bot comment at the cursor (PR mode; authors set to `collapse` in `comment_authors`, see [GITHUB.md](GITHUB.md#bot-comments-collapse-or-hide)) |
+| `zo` / `zc` | Unfold / fold the bot comment at the cursor (PR mode) |
+| `zR` / `zM` | Unfold / fold every bot comment (PR mode); `zr` / `zm` do the same. Before these existed, each fell through to its second key (`zr` to `r`, marking the file reviewed) |
 | `Ctrl-l` | Clear and redraw the whole screen |
 
 `Ctrl-l` works in every mode, including while typing a comment, a `:` command or
@@ -341,6 +344,8 @@ In command mode,
 | `:comments unresolved` | Show unresolved remote comments (PR mode, default) |
 | `:comments all` | Show all remote comments including resolved and outdated |
 | `:comments hide` | Hide remote comments in PR mode |
+| `:set hiddenauthors` (`:comments showhidden`) / `:set nohiddenauthors` | Show / hide again the comments of authors `comment_authors` hides (PR mode, this session only) |
+| `:set hiddenauthors!` | Toggle showing comments by hidden authors |
 | `:seen` | Mark the remote comment at the cursor seen, or new again (PR mode) |
 | `:seen all` | Mark every remote comment seen (PR mode) |
 | `:set wrap` | Enable line wrap in diff view |
@@ -407,7 +412,10 @@ remote thread whatever `:comments` shows; resolved threads are dimmed, and outda
 labelled but not dimmed. `Enter` jumps to any of them. A thread that `:comments` hides is drawn
 on its own for the jump, until the next summary jump or `:comments` command; `:comments` itself is
 unchanged. A thread on a file the diff lacks is listed but cannot be jumped to. Remote and
-submitted comments are read-only, so `dd` leaves them alone.
+submitted comments are read-only, so `dd` leaves them alone. Comments by authors that
+`comment_authors` hides are listed dimmed with ` · hidden`, in full; `Enter` on one explains that
+`:set hiddenauthors` draws them. In a thread the diff draws in part, each hidden comment carries
+its own `@author · hidden` line.
 
 In PR mode `a` goes on from All to **New**: the remote entries you have not marked seen, in
 All's order, then back to Pending. Every remote entry of All and New that is new carries

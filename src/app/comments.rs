@@ -1,5 +1,9 @@
 use super::*;
 
+/// Why a comment by a hidden author cannot be jumped to or marked.
+pub(in crate::app) const HIDDEN_AUTHORS_NOT_DRAWN: &str =
+    "Comments by hidden authors are not drawn; :set hiddenauthors shows them";
+
 enum SummaryAnnotationTarget {
     Review {
         comment_idx: usize,
@@ -32,13 +36,32 @@ impl App {
     /// section renders, so the header gate stays in sync between the renderer
     /// and the annotation model.
     pub fn has_review_section_content(&self) -> bool {
-        if !self.forge_review_summaries.is_empty() || !self.session.review_comments.is_empty() {
+        let visible_summary = self.forge_review_summaries.iter().any(|summary| {
+            !self
+                .remote_display
+                .comment_hidden(summary.author.as_deref())
+        });
+        if visible_summary || !self.session.review_comments.is_empty() {
             return true;
         }
         self.forge_review_threads
             .iter()
             .filter(|thread| thread.line.is_none())
             .any(|thread| self.remote_thread_render_decision(thread).is_some())
+    }
+
+    /// Whether the `═══ PR #N Comments ═══` section has anything to show: a
+    /// PR conversation comment whose author is not hidden. The one gate for
+    /// the section's header in the annotation model, its height and its
+    /// render.
+    pub fn has_visible_issue_comments(&self) -> bool {
+        self.pr_info.as_ref().is_some_and(|info| {
+            info.issue_comments.iter().any(|comment| {
+                !self
+                    .remote_display
+                    .comment_hidden(comment.author.as_deref())
+            })
+        })
     }
 
     /// Whether the `═══ Review Comments ═══` section header should render.
@@ -89,6 +112,11 @@ impl App {
             AnnotatedLine::RemoteReviewSummaryLine { summary_idx } => {
                 Some(CommentNavigatorKey::RemoteReview {
                     summary_idx: *summary_idx,
+                })
+            }
+            AnnotatedLine::IssueComment { comment_idx } => {
+                Some(CommentNavigatorKey::IssueComment {
+                    comment_idx: *comment_idx,
                 })
             }
             _ => None,
@@ -165,12 +193,16 @@ impl App {
                     crate::forge::remote_comments::RemoteCommentSide::Right => LineSide::New,
                     crate::forge::remote_comments::RemoteCommentSide::Left => LineSide::Old,
                 };
-                let author = thread.root().and_then(|c| c.author.clone());
+                let author = self
+                    .remote_display
+                    .first_drawn(thread)
+                    .and_then(|c| c.author.clone());
                 Some(CommentNavigatorItem {
                     key: CommentNavigatorKey::Remote { thread_idx },
                     kind: CommentNavigatorKind::Remote {
                         muted,
                         new: self.remote_thread_is_new(thread),
+                        hidden: false,
                     },
                     target_annotation,
                     path: Some(thread.path.clone()),
@@ -186,6 +218,7 @@ impl App {
                     kind: CommentNavigatorKind::Remote {
                         muted: false,
                         new: self.remote_summary_is_new(summary),
+                        hidden: false,
                     },
                     target_annotation,
                     path: None,
@@ -194,7 +227,90 @@ impl App {
                     author: summary.author.clone(),
                 })
             }
+            CommentNavigatorKey::IssueComment { comment_idx } => {
+                let comment = self.pr_info.as_ref()?.issue_comments.get(comment_idx)?;
+                Some(CommentNavigatorItem {
+                    key: CommentNavigatorKey::IssueComment { comment_idx },
+                    kind: CommentNavigatorKind::Remote {
+                        muted: false,
+                        new: self.issue_comment_is_new(comment),
+                        hidden: false,
+                    },
+                    target_annotation,
+                    path: None,
+                    line: None,
+                    side: None,
+                    author: comment.author.clone(),
+                })
+            }
         }
+    }
+
+    /// Navigator items for what `comment_authors` hides entirely: review
+    /// summaries, PR conversation comments, and threads whose every comment
+    /// is by a hidden author (and that would draw were the author shown).
+    /// They have no rows, so they come after every drawn item, muted, with
+    /// `target_annotation` past the end. Empty while hidden authors are
+    /// shown.
+    fn hidden_comment_navigator_items(&self) -> Vec<CommentNavigatorItem> {
+        let display = &self.remote_display;
+        if display.show_hidden() || !display.has_hide_rules() {
+            return Vec::new();
+        }
+        let hidden_kind = CommentNavigatorKind::Remote {
+            muted: true,
+            new: false,
+            hidden: true,
+        };
+        let target_annotation = self.line_annotations.len();
+        let mut items = Vec::new();
+        for (summary_idx, summary) in self.forge_review_summaries.iter().enumerate() {
+            if display.comment_hidden(summary.author.as_deref()) {
+                items.push(CommentNavigatorItem {
+                    key: CommentNavigatorKey::RemoteReview { summary_idx },
+                    kind: hidden_kind.clone(),
+                    target_annotation,
+                    path: None,
+                    line: None,
+                    side: None,
+                    author: summary.author.clone(),
+                });
+            }
+        }
+        if let Some(info) = &self.pr_info {
+            for (comment_idx, comment) in info.issue_comments.iter().enumerate() {
+                if display.comment_hidden(comment.author.as_deref()) {
+                    items.push(CommentNavigatorItem {
+                        key: CommentNavigatorKey::IssueComment { comment_idx },
+                        kind: hidden_kind.clone(),
+                        target_annotation,
+                        path: None,
+                        line: None,
+                        side: None,
+                        author: comment.author.clone(),
+                    });
+                }
+            }
+        }
+        for (thread_idx, thread) in self.forge_review_threads.iter().enumerate() {
+            if !display.thread_hidden(thread) || !self.thread_shown_ignoring_authors(thread) {
+                continue;
+            }
+            let side = match thread.side {
+                crate::forge::remote_comments::RemoteCommentSide::Right => LineSide::New,
+                crate::forge::remote_comments::RemoteCommentSide::Left => LineSide::Old,
+            };
+            items.push(CommentNavigatorItem {
+                key: CommentNavigatorKey::Remote { thread_idx },
+                kind: hidden_kind.clone(),
+                target_annotation,
+                path: thread.line.map(|_| thread.path.clone()),
+                line: thread.line,
+                side: Some(side),
+                author: thread.root().and_then(|c| c.author.clone()),
+            });
+        }
+        items
     }
 
     pub fn build_comment_navigator_items(&self) -> Vec<CommentNavigatorItem> {
@@ -217,6 +333,7 @@ impl App {
             }
         }
 
+        items.extend(self.hidden_comment_navigator_items());
         items
     }
 
@@ -289,6 +406,10 @@ impl App {
             self.set_message("No comments to navigate");
             return false;
         };
+        if matches!(item.kind, CommentNavigatorKind::Remote { hidden: true, .. }) {
+            self.set_warning(HIDDEN_AUTHORS_NOT_DRAWN);
+            return false;
+        }
         let file_idx = item.path.as_deref().and_then(|path| {
             self.diff_files
                 .iter()
@@ -551,7 +672,11 @@ impl App {
             self.revealed_reviewed_hunk = previous_revealed_hunk;
             self.revealed_remote_thread = previous_revealed_thread;
             self.rebuild_annotations();
-            self.set_warning("That comment is hidden by the current diff or filters");
+            if self.summary_target_author_hidden(&resolved) {
+                self.set_warning(HIDDEN_AUTHORS_NOT_DRAWN);
+            } else {
+                self.set_warning("That comment is hidden by the current diff or filters");
+            }
             return false;
         };
 
@@ -560,6 +685,29 @@ impl App {
         self.focused_panel = FocusedPanel::Diff;
         self.exit_summary_mode();
         true
+    }
+
+    /// Whether a summary jump target draws nothing because its author is
+    /// hidden (`comment_authors`): a thread of only hidden authors, or a
+    /// review summary or PR comment by one.
+    fn summary_target_author_hidden(&self, target: &SummaryAnnotationTarget) -> bool {
+        let display = &self.remote_display;
+        match target {
+            SummaryAnnotationTarget::RemoteThread { thread_idx } => self
+                .forge_review_threads
+                .get(*thread_idx)
+                .is_some_and(|thread| display.thread_hidden(thread)),
+            SummaryAnnotationTarget::RemoteSummary { summary_idx } => self
+                .forge_review_summaries
+                .get(*summary_idx)
+                .is_some_and(|summary| display.comment_hidden(summary.author.as_deref())),
+            SummaryAnnotationTarget::IssueComment { comment_idx } => self
+                .pr_info
+                .as_ref()
+                .and_then(|info| info.issue_comments.get(*comment_idx))
+                .is_some_and(|comment| display.comment_hidden(comment.author.as_deref())),
+            _ => false,
+        }
     }
 
     /// The hunk of `file_idx` holding `line` on `side`, if any.
@@ -581,8 +729,18 @@ impl App {
             })
     }
 
+    /// The navigator items `m` / `M` stop on: every drawn one. Hidden-author
+    /// items come last in the list, so indices into this prefix are indices
+    /// into the whole list.
+    fn drawn_comment_navigator_items(&self) -> Vec<CommentNavigatorItem> {
+        let mut items = self.build_comment_navigator_items();
+        items
+            .retain(|item| !matches!(item.kind, CommentNavigatorKind::Remote { hidden: true, .. }));
+        items
+    }
+
     pub fn next_comment(&mut self) {
-        let items = self.build_comment_navigator_items();
+        let items = self.drawn_comment_navigator_items();
         if items.is_empty() {
             self.set_message("No comments");
             return;
@@ -603,7 +761,7 @@ impl App {
     }
 
     pub fn prev_comment(&mut self) {
-        let items = self.build_comment_navigator_items();
+        let items = self.drawn_comment_navigator_items();
         if items.is_empty() {
             self.set_message("No comments");
             return;
@@ -777,11 +935,10 @@ impl App {
     ///
     /// A remote thread is rendered after its anchor line, so accept both its
     /// rendered rows and the diff row it is attached to. Rendered rows retain
-    /// their reply identity; an anchor line copies the thread's root comment.
+    /// their reply identity; an anchor line copies the thread's first drawn
+    /// comment (the root unless its author is hidden).
     /// Review-level summaries are already their own annotated rows.
     pub fn remote_comment_content_at_cursor(&self) -> Option<String> {
-        use crate::forge::remote_comments::RemoteCommentSide;
-
         let annotation = self.line_annotations.get(self.diff_state.cursor_line)?;
         let thread_idx = match annotation {
             AnnotatedLine::IssueComment { comment_idx } => {
@@ -807,6 +964,30 @@ impl App {
                     .and_then(|thread| thread.comments.get(*comment_idx))
                     .map(|comment| comment.body.clone());
             }
+            _ => self.remote_thread_anchored_at(annotation),
+        }?;
+
+        self.forge_review_threads
+            .get(thread_idx)
+            .and_then(|thread| self.remote_display.first_drawn(thread))
+            .map(|comment| comment.body.clone())
+    }
+
+    /// The drawn remote thread attached to a diff row, if `annotation` is a
+    /// diff line that anchors one: the first such thread when several are.
+    pub(crate) fn remote_thread_anchored_at(&self, annotation: &AnnotatedLine) -> Option<usize> {
+        self.remote_threads_anchored_at(annotation).first().copied()
+    }
+
+    /// Every drawn remote thread attached to a diff row, in fetch order.
+    /// Empty unless `annotation` is a diff line. A thread matches on its
+    /// side's line number, which the row must have: file-level threads
+    /// (`line: None`) never match a row that lacks a number on that side,
+    /// such as a deletion for a right-side thread.
+    pub(crate) fn remote_threads_anchored_at(&self, annotation: &AnnotatedLine) -> Vec<usize> {
+        use crate::forge::remote_comments::RemoteCommentSide;
+
+        let (file_idx, old_lineno, new_lineno) = match annotation {
             AnnotatedLine::DiffLine {
                 file_idx,
                 old_lineno,
@@ -818,28 +999,28 @@ impl App {
                 old_lineno,
                 new_lineno,
                 ..
-            } => {
-                let path = self
-                    .diff_files
-                    .get(*file_idx)?
-                    .display_path()
-                    .to_string_lossy();
-                self.forge_review_threads.iter().position(|thread| {
-                    thread.path == path
-                        && self.remote_thread_render_decision(thread).is_some()
-                        && match thread.side {
-                            RemoteCommentSide::Left => thread.line == *old_lineno,
-                            RemoteCommentSide::Right => thread.line == *new_lineno,
-                        }
-                })
-            }
-            _ => None,
-        }?;
-
+            } => (*file_idx, *old_lineno, *new_lineno),
+            _ => return Vec::new(),
+        };
+        let Some(file) = self.diff_files.get(file_idx) else {
+            return Vec::new();
+        };
+        let path = file.display_path().to_string_lossy();
         self.forge_review_threads
-            .get(thread_idx)
-            .and_then(|thread| thread.root())
-            .map(|comment| comment.body.clone())
+            .iter()
+            .enumerate()
+            .filter(|(_, thread)| {
+                let row_line = match thread.side {
+                    RemoteCommentSide::Left => old_lineno,
+                    RemoteCommentSide::Right => new_lineno,
+                };
+                thread.path == path
+                    && row_line.is_some()
+                    && thread.line == row_line
+                    && self.remote_thread_render_decision(thread).is_some()
+            })
+            .map(|(thread_idx, _)| thread_idx)
+            .collect()
     }
 
     /// Delete the comment at the current cursor position, if any

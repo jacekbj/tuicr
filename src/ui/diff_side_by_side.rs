@@ -1641,6 +1641,7 @@ fn add_remote_threads_to_line(
             thread,
             muted,
             ctx.app.forge_kind(),
+            &ctx.app.remote_display,
             |comment| ctx.app.remote_comment_is_new(comment),
         );
         let box_top_row = line_idx;

@@ -1449,7 +1449,24 @@ impl App {
     /// (muted only when resolved). Every renderer, annotation builder, row
     /// count and navigator asks this, never `render_decision` directly, so
     /// they agree on which rows exist.
+    ///
+    /// A thread whose comments are all by hidden authors (`comment_authors`
+    /// `hide`) never draws, for every one of those consumers; a summary-jump
+    /// reveal does not override that.
     pub fn remote_thread_render_decision(
+        &self,
+        thread: &crate::forge::remote_comments::RemoteReviewThread,
+    ) -> Option<bool> {
+        if self.remote_display.thread_hidden(thread) {
+            return None;
+        }
+        self.remote_thread_decision_ignoring_authors(thread)
+    }
+
+    /// [`Self::remote_thread_render_decision`] before author hiding: what
+    /// `:comments` and a summary-jump reveal decide. The hidden-comment count
+    /// uses it, so it counts only comments `:set hiddenauthors` would show.
+    pub fn remote_thread_decision_ignoring_authors(
         &self,
         thread: &crate::forge::remote_comments::RemoteReviewThread,
     ) -> Option<bool> {

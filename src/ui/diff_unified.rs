@@ -1021,6 +1021,7 @@ fn render_remote_threads_for_anchor(
             thread,
             muted,
             app.forge_kind(),
+            &app.remote_display,
             |comment| app.remote_comment_is_new(comment),
         );
         let box_top_row = *line_idx;
