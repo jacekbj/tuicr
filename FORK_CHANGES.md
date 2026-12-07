@@ -7,6 +7,55 @@ don't conflict with it.
 
 Each entry says what changed, how to use it, and where it landed.
 
+## 2026-12-07: Open a reviewed file from the tree without un-reviewing it
+
+Merged into `main` directly, without a PR.
+
+- `Enter` on a reviewed file in the tree did not show it: the file stayed
+  collapsed to its header, the cursor ran past it onto the next file, and
+  the cursor never reached its header, so `r` (which drops the mark) was the
+  practical way in. `Enter` in the tree, a click on a file row and `Enter` in
+  the file picker now open a reviewed, generated or `Space`-collapsed file
+  the way a summary jump does: the cursor lands on its first hunk, focus
+  moves to the diff, and no `r` or `R` mark changes (`Reviewed file opened ·
+  marks kept`). One file is open this way at a time.
+- An opened file folds back as soon as the cursor moves to another file (any
+  motion, jump, search or click). The cursor keeps its row when rows above
+  it disappear. Reveals made by a summary or comment jump, `c`/`C` on a
+  collapsed header, and `:N` / `--line` now fold back the same way. The
+  overview, single-file view, the comment editor and a visual selection hold
+  the fold until you leave them. `Space` on an opened file collapses it;
+  `Space` again keeps it open.
+- In an opened reviewed file (opened as above, expanded with `Space`, or in
+  single-file view) hunks marked with `R` show their code, dimmed, instead
+  of folding to their `✓ @@` header, so a file reviewed hunk by hunk can be
+  read; line comments and gaps inside them show too. Elsewhere they still
+  fold, `[` / `]` still skip them, and the progress counts are unchanged.
+  The one hunk a summary jump reveals in a file that is not reviewed is
+  dimmed the same way.
+- `Space` on a file row in the tree expands or collapses it in the diff,
+  like `Space` in the diff, and focus stays in the tree; the diff scrolls to
+  the file's header. `Space` on a directory still toggles it. The tree hint
+  reads `↵ open · space fold` (`I/E clear` left the hint; the help has it).
+- Any jump to a collapsed file (`{` / `}`, `g`, the file picker) now lands on
+  that file's header instead of the next file. In single-file view a jump
+  from a reviewed file no longer skips the first row of the next one. `r` on
+  another file from the tree keeps an opened file open and the diff cursor
+  on its row.
+- Left out on purpose: opening a reviewed file from the tree or the picker
+  under `:set noreviewed` (it has no row there); keeping reveals across
+  restarts.
+- Docs: `docs/KEYBINDINGS.md`, `docs/INTERNALS.md`, the `?` help and the
+  tree hint. Tests: e2e `tree/enter_opens_reviewed_file`,
+  `tree/space_on_file_keeps_tree_focus`,
+  `tree/all_hunks_marked_open_shows_code` (new),
+  `help/pinned_rows_open_the_help` (updated); unit tests in
+  `src/app/tests/reviewed_open_tests.rs` (new),
+  `src/app/tests/decoration_skip_tests.rs`,
+  `src/app/tests/comment_display_tests.rs`, `src/ui/row_height.rs`,
+  `src/ui/styles.rs`, `src/ui/summary_popup.rs`. `e2e/COVERAGE.md` lists the
+  tree scenarios.
+
 ## 2026-12-07: Pinned shortcuts at the top of the help panel
 
 Merged into `main` directly, without a PR.

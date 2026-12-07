@@ -372,7 +372,11 @@ impl App {
             .map(|_| self.hunk_review_keys_of(file));
         let reads_reviewed = self.is_file_reviewed(file);
 
-        self.revealed_reviewed_file = None;
+        // Only this file's reveal ends: a file opened from the tree stays
+        // open while `r` toggles another file from the tree.
+        if self.revealed_reviewed_file.as_ref() == Some(&path) {
+            self.revealed_reviewed_file = None;
+        }
         // Marking a file reviewed (or unreviewed) restates how it should look,
         // so a `Space` override from before must not keep it open or shut.
         self.collapse_override.remove(&path);
@@ -391,8 +395,14 @@ impl App {
             // single-file view filters annotations against it.
             if adjust_cursor {
                 self.diff_state.current_file_idx = file_idx;
+                self.rebuild_annotations();
+            } else {
+                // From the tree the diff cursor stays where it was, so it has
+                // to keep its row as this file folds or opens above it.
+                let tree_item = self.get_selected_tree_item();
+                self.rebuild_annotations_keeping_cursor(None);
+                self.restore_tree_selection(tree_item);
             }
-            self.rebuild_annotations();
 
             // With reviewed files hidden, the row just marked is gone: there is
             // no header line left to park on, and the tree selection would be
@@ -627,17 +637,23 @@ impl App {
     /// Keyed by path rather than index so the override survives the reloads
     /// and commit-selection changes that replace `diff_files` wholesale.
     pub fn toggle_file_collapse(&mut self) -> bool {
-        // Single-file view never collapses, so an override would report a
-        // change that never reaches the screen.
-        if self.is_single_file_view {
-            return false;
-        }
         // Above the first file (PR description, review or issue comments)
         // `current_file_idx` still reads 0, but no file is under the cursor.
         if self.is_cursor_in_overview() {
             return false;
         }
-        let file_idx = self.diff_state.current_file_idx;
+        self.toggle_file_collapse_for(self.diff_state.current_file_idx)
+    }
+
+    /// Expand or collapse `file_idx`'s body with a sticky `Space` override,
+    /// park the diff cursor on its header and make it the current file.
+    /// Shared by `Space` in the diff and `Space` on a file row in the tree.
+    pub fn toggle_file_collapse_for(&mut self, file_idx: usize) -> bool {
+        // Single-file view never collapses, so an override would report a
+        // change that never reaches the screen.
+        if self.is_single_file_view {
+            return false;
+        }
         let Some((path, content_hash)) = self
             .diff_files
             .get(file_idx)
@@ -659,13 +675,22 @@ impl App {
             },
         );
         self.rebuild_annotations();
-        self.diff_state.cursor_line = self.calculate_file_scroll_offset(file_idx);
-        self.ensure_cursor_visible();
         self.set_message(if currently_collapsed {
             "File expanded"
         } else {
             "File collapsed"
         });
+        // Under `:set noreviewed` a reviewed file shows only while revealed,
+        // so collapsing it drops its rows. Parking on it would leave
+        // `current_file_idx` naming a file with no rows and, for the last
+        // file, the cursor past the end.
+        if !self.file_idx_passes_filter(file_idx) {
+            self.advance_past_hidden_file(file_idx);
+            return true;
+        }
+        self.diff_state.current_file_idx = file_idx;
+        self.diff_state.cursor_line = self.calculate_file_scroll_offset(file_idx);
+        self.ensure_cursor_visible();
         true
     }
 
@@ -741,16 +766,114 @@ impl App {
             .map(|file| file.display_path().clone());
     }
 
+    /// A reviewed file whose body is drawn: revealed by a jump (tree
+    /// `Enter`, the file picker, a summary or comment jump), expanded with
+    /// `Space`, or shown in single-file view. Its `R`-marked hunks show their
+    /// code, dimmed, instead of folding to the `✓ @@` header.
+    ///
+    /// Defined through [`Self::should_collapse_file`] so the two cannot drift
+    /// apart; a collapsed reviewed file still reports its `R` hunks folded.
+    pub fn is_reviewed_file_opened(&self, file_idx: usize) -> bool {
+        !self.should_collapse_file(file_idx) && self.is_file_idx_reviewed(file_idx)
+    }
+
     /// Whether a reviewed hunk should currently hide its body. Summary jumps
     /// may temporarily reveal one reviewed hunk without changing the persisted
-    /// reviewed marker used by [`Self::is_hunk_reviewed`].
+    /// reviewed marker used by [`Self::is_hunk_reviewed`]. In an opened
+    /// reviewed file ([`Self::is_reviewed_file_opened`]) no hunk folds, so a
+    /// file reviewed hunk by hunk can still be read.
+    ///
+    /// Annotations, row heights, both renderers and gap hit-testing all ask
+    /// this, so their row counts stay in step.
     pub fn should_collapse_hunk(&self, file_idx: usize, hunk_idx: usize) -> bool {
         if !self.is_hunk_reviewed(file_idx, hunk_idx) {
+            return false;
+        }
+        if self.is_reviewed_file_opened(file_idx) {
             return false;
         }
 
         self.hunk_review_target(file_idx, hunk_idx)
             .is_none_or(|target| self.revealed_reviewed_hunk.as_ref() != Some(&target))
+    }
+
+    /// Fold a revealed file (and a revealed reviewed hunk) back once the
+    /// cursor's file is another one. Reveals come from tree `Enter`, a click
+    /// on a tree file row, the file picker, summary and comment jumps,
+    /// starting a comment on a collapsed header, and `:N` / `--line`; they
+    /// never change a mark, so folding back only redraws.
+    ///
+    /// Called by `handler::dispatch_once` after each key action and by
+    /// `handler::handle_mouse_event` after each mouse event, never from inside
+    /// a motion: callers such as the summary jump still hold row indices
+    /// while they move the cursor. Keys that skip `dispatch_once` (vim keys
+    /// in the comment editor, global keys) are fine: Comment mode is exempt
+    /// below, and the fold waits for the next key.
+    ///
+    /// Rows above the cursor may disappear, so the cursor keeps its row by
+    /// identity, at the same screen row.
+    pub fn fold_back_revealed_file(&mut self) {
+        if self.revealed_reviewed_file.is_none() && self.revealed_reviewed_hunk.is_none() {
+            return;
+        }
+        // Single-file view never collapses. The overview reports file 0, so
+        // entering it must not fold a reveal of another file. A comment being
+        // written stays where it is. A visual selection (or a mouse press
+        // that may become one) holds row indices the rebuild would not move.
+        if self.is_single_file_view
+            || self.input_mode == InputMode::Comment
+            || self.input_mode == InputMode::VisualSelect
+            || self.visual_selection.is_some()
+            || self.mouse_drag_active
+            || self.is_cursor_in_overview()
+        {
+            return;
+        }
+        let Some(here) = self
+            .diff_files
+            .get(self.diff_state.current_file_idx)
+            .map(|file| file.display_path().clone())
+        else {
+            return;
+        };
+        let mut changed = false;
+        if self
+            .revealed_reviewed_file
+            .as_ref()
+            .is_some_and(|path| *path != here)
+        {
+            self.revealed_reviewed_file = None;
+            changed = true;
+        }
+        if self
+            .revealed_reviewed_hunk
+            .as_ref()
+            .is_some_and(|(path, _)| *path != here)
+        {
+            self.revealed_reviewed_hunk = None;
+            changed = true;
+        }
+        if !changed {
+            return;
+        }
+        // A file revealed past `:set noreviewed` or `i`/`e` leaves the tree as
+        // it folds, so tree rows shift; keep the tree and the comments
+        // navigator on the same items.
+        let tree_item = self.get_selected_tree_item();
+        let navigator_key = self
+            .build_comment_navigator_items()
+            .get(self.comment_navigator_state.selected())
+            .map(|item| item.key.clone());
+        self.rebuild_annotations_keeping_cursor(None);
+        self.restore_tree_selection(tree_item);
+        if let Some(key) = navigator_key
+            && let Some(idx) = self
+                .build_comment_navigator_items()
+                .iter()
+                .position(|item| item.key == key)
+        {
+            self.comment_navigator_state.select(idx);
+        }
     }
 
     pub(in crate::app) fn reveal_reviewed_hunk(&mut self, file_idx: usize, hunk_idx: usize) {
@@ -791,10 +914,20 @@ impl App {
         // from before must not keep it open, as with `r`.
         let file_reviewed = reviewed && !was_file_reviewed && self.is_file_idx_reviewed(file_idx);
         if file_reviewed {
-            self.revealed_reviewed_file = None;
+            if self.revealed_reviewed_file.as_ref() == Some(&path) {
+                self.revealed_reviewed_file = None;
+            }
             self.collapse_override.remove(&path);
+            self.rebuild_annotations();
+        } else {
+            // Unmarking one hunk of an opened file reviewed hunk by hunk
+            // folds its other `R` hunks, some of them above the cursor, so
+            // the toggled header keeps its screen row.
+            self.rebuild_annotations_keeping_cursor(Some(AnnotatedLine::HunkHeader {
+                file_idx,
+                hunk_idx,
+            }));
         }
-        self.rebuild_annotations();
         self.diff_state.current_file_idx = file_idx;
 
         if file_reviewed {

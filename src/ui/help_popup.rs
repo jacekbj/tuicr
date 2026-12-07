@@ -531,14 +531,14 @@ pub(crate) fn help_lines(
                 "  Space     ",
                 Style::default().add_modifier(Modifier::BOLD),
             ),
-            Span::raw("Toggle expand directory"),
+            Span::raw("Toggle directory / fold file, stay in tree"),
         ]),
         Line::from(vec![
             Span::styled(
                 "  Enter     ",
                 Style::default().add_modifier(Modifier::BOLD),
             ),
-            Span::raw("Expand dir / Jump to file"),
+            Span::raw("Toggle directory / open file (marks kept)"),
         ]),
         Line::from(vec![
             Span::styled(

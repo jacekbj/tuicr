@@ -440,7 +440,7 @@ pub const ACTIONS: &[ActionSpec] = &[
     spec(A::ToggleFileList, "toggle-file-list", Ignore, "Show or hide the file list"),
     spec(A::SelectFile, "select", Ignore, "Open or activate the item under the cursor"),
     spec(A::SelectFileFull, "select-full", Ignore, "Expand the whole gap under the cursor"),
-    spec(A::ToggleExpand, "toggle-expand", Ignore, "Toggle directory or gap"),
+    spec(A::ToggleExpand, "toggle-expand", Ignore, "Toggle directory, file or gap"),
     spec(A::ExpandAll, "expand-all", Ignore, "Expand all directories"),
     spec(A::CollapseAll, "collapse-all", Ignore, "Collapse all directories"),
     spec(A::FileTreeFilterInclude, "filter-include", Ignore, "Include files matching a regex"),

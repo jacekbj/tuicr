@@ -1753,9 +1753,21 @@ enum GapStubs {
     EndOfFile,
 }
 
+/// How a hunk's body is drawn after its header.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum HunkBody {
+    /// Marked reviewed with `R` and folded: no body rows.
+    Folded,
+    /// Drawn as usual.
+    Full,
+    /// Marked reviewed with `R` but drawn (an opened reviewed file, or the
+    /// one hunk a summary jump revealed): the code text is dimmed.
+    Dimmed,
+}
+
 /// Build the gap before `hunk` (if any is shown) and the hunk header row,
-/// shared by both renderers. Returns `true` when the hunk is collapsed and
-/// its body must be skipped.
+/// shared by both renderers. Returns how the hunk's body is drawn; a
+/// [`HunkBody::Folded`] body must be skipped.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn append_gap_and_hunk_header<'a>(
     app: &App,
@@ -1767,7 +1779,7 @@ pub(super) fn append_gap_and_hunk_header<'a>(
     file_idx: usize,
     hunk_idx: usize,
     mut render: impl FnMut(&mut Vec<Line<'a>>, &mut usize, &DiffLine),
-) -> bool {
+) -> HunkBody {
     let hunk = &file.hunks[hunk_idx];
     let prev_hunk = hunk_idx.checked_sub(1).and_then(|i| file.hunks.get(i));
     let gap = calculate_gap(
@@ -1803,7 +1815,13 @@ pub(super) fn append_gap_and_hunk_header<'a>(
         Span::styled(hunk_header_text, hunk_header_style),
     ]));
     *line_idx += 1;
-    app.should_collapse_hunk(file_idx, hunk_idx)
+    if app.should_collapse_hunk(file_idx, hunk_idx) {
+        HunkBody::Folded
+    } else if is_hunk_reviewed {
+        HunkBody::Dimmed
+    } else {
+        HunkBody::Full
+    }
 }
 
 /// Build the end-of-file gap (after all hunks, never for deleted files),

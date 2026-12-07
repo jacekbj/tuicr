@@ -1706,10 +1706,10 @@ mod tests {
             review.mark_scope_reviewed();
             review.reviewed_hunks.insert(hunk_key);
 
-            // Begin where a normal focused reviewed file would be: the file
-            // body is available, but the reviewed target hunk is folded.
+            // Begin in continuous view, where the reviewed file is folded to
+            // its header. (Single-file view would show the opened reviewed
+            // file's `R` hunk in full, comment included.)
             app.diff_state.current_file_idx = file_idx;
-            app.is_single_file_view = true;
             app.input_mode = InputMode::Summary;
             app.rebuild_annotations();
             assert!(app.is_hunk_reviewed(file_idx, 0));
@@ -2249,7 +2249,7 @@ mod tests {
             idx,
             hunk_idx,
             |_, _, _| panic!("no expansions"),
-        );
+        ) == crate::ui::diff_view::HunkBody::Folded;
         (line_idx, collapsed)
     }
 
@@ -2355,5 +2355,245 @@ mod tests {
             .insert(key);
         assert_eq!(gap_rows(&app, &file, idx, 1), (1, false));
         assert!(gap_rows(&app, &file, idx, 0).1, "reviewed hunk collapses");
+    }
+
+    // ---- opened reviewed files: `R` hunks drawn in full, dimmed ----
+
+    /// The three ways a reviewed file is opened.
+    #[derive(Debug, Clone, Copy)]
+    enum Opened {
+        /// Every hunk marked with `R`, revealed from the tree.
+        RevealedAllR,
+        /// `r` plus one `R` hunk, expanded with `Space`.
+        SpaceExpanded,
+        /// `r` plus one `R` hunk, in single-file view.
+        SingleFileView,
+    }
+
+    fn open_reviewed(app: &mut App, file_idx: usize, how: Opened) {
+        let path = app.diff_files[file_idx].display_path().clone();
+        let keys: Vec<String> = (0..app.diff_files[file_idx].hunks.len())
+            .map(|h| app.diff_files[file_idx].hunk_review_key(h).expect("key"))
+            .collect();
+        let review = app.session.get_file_mut(&path).expect("file registered");
+        match how {
+            Opened::RevealedAllR => {
+                for key in keys {
+                    review.reviewed_hunks.insert(key);
+                }
+            }
+            Opened::SpaceExpanded | Opened::SingleFileView => {
+                review.mark_scope_reviewed();
+                review.reviewed_hunks.insert(keys[0].clone());
+            }
+        }
+        app.rebuild_annotations();
+        match how {
+            Opened::RevealedAllR => app.open_file_from_tree(file_idx),
+            Opened::SpaceExpanded => {
+                assert!(app.toggle_file_collapse_for(file_idx));
+            }
+            Opened::SingleFileView => {
+                app.diff_state.current_file_idx = file_idx;
+                app.is_single_file_view = true;
+                app.rebuild_annotations();
+            }
+        }
+        assert!(app.is_reviewed_file_opened(file_idx), "{how:?}");
+        assert!(!app.should_collapse_hunk(file_idx, 0), "{how:?}");
+    }
+
+    #[test]
+    fn opened_reviewed_file_r_hunks_keep_row_parity() {
+        for (mode, width) in [(DiffViewMode::Unified, 40), (DiffViewMode::SideBySide, 60)] {
+            for wrap in [true, false] {
+                for how in [
+                    Opened::RevealedAllR,
+                    Opened::SpaceExpanded,
+                    Opened::SingleFileView,
+                ] {
+                    let mut app = make_app();
+                    app.diff_view_mode = mode;
+                    app.set_diff_wrap(wrap);
+                    let file_idx = app
+                        .diff_files
+                        .iter()
+                        .position(|f| f.display_path() == &PathBuf::from("src/lib.rs"))
+                        .expect("code file");
+                    open_reviewed(&mut app, file_idx, how);
+                    // The line comment and remote thread inside the `R` hunk
+                    // are drawn with its code.
+                    assert!(
+                        app.line_annotations
+                            .iter()
+                            .any(|a| matches!(a, AnnotatedLine::LineComment { line: 31, .. })),
+                        "{mode:?} wrap={wrap} {how:?}"
+                    );
+                    assert_eq!(
+                        app.total_lines(),
+                        app.line_annotations.len(),
+                        "{mode:?} wrap={wrap} {how:?}"
+                    );
+
+                    app.diff_state.cursor_line = 0;
+                    app.diff_state.scroll_offset = 0;
+                    render_diff(&mut app, mode, width, 400);
+                    assert_parity(&app);
+                    let computed: usize = (0..app.line_annotations.len())
+                        .map(|idx| annotation_row_height(&app, idx))
+                        .sum();
+                    assert_eq!(
+                        app.diff_row_to_annotation.len(),
+                        computed,
+                        "{mode:?} wrap={wrap} {how:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// One reviewed file with two hunks of one context and one added line;
+    /// hunk 0 is marked with `R` and the file is expanded with `Space`.
+    fn dim_app() -> App {
+        let hunk = |start: u32, tag: &str| DiffHunk {
+            header: format!("@@ -{start},1 +{start},2 @@"),
+            lines: vec![
+                DiffLine {
+                    origin: LineOrigin::Context,
+                    content: format!("{tag}_ctx"),
+                    old_lineno: Some(start),
+                    new_lineno: Some(start),
+                    raw_content: None,
+                    highlighted_spans: None,
+                    stage: None,
+                },
+                DiffLine {
+                    origin: LineOrigin::Addition,
+                    content: format!("{tag}_add"),
+                    old_lineno: None,
+                    new_lineno: Some(start + 1),
+                    raw_content: None,
+                    highlighted_spans: None,
+                    stage: None,
+                },
+            ],
+            old_start: start,
+            old_count: 1,
+            new_start: start,
+            new_count: 2,
+        };
+        let hunks = vec![hunk(1, "dimmed"), hunk(3, "plain")];
+        let content_hash = DiffFile::compute_content_hash(&hunks);
+        let file = DiffFile {
+            old_path: Some(PathBuf::from("dim.rs")),
+            new_path: Some(PathBuf::from("dim.rs")),
+            status: FileStatus::Modified,
+            hunks,
+            is_binary: false,
+            is_too_large: false,
+            is_commit_message: false,
+            content_hash,
+        };
+        let vcs_info = VcsInfo {
+            root_path: PathBuf::from("/tmp"),
+            head_commit: "head".to_string(),
+            branch_name: Some("main".to_string()),
+            vcs_type: VcsType::Git,
+        };
+        let session = ReviewSession::new(
+            vcs_info.root_path.clone(),
+            "head".to_string(),
+            Some("main".to_string()),
+            SessionDiffSource::WorkingTree,
+        );
+        let mut app = App::build(
+            Box::new(StubVcs {
+                info: vcs_info.clone(),
+            }),
+            vcs_info,
+            Theme::dark(),
+            None,
+            false,
+            vec![file],
+            session,
+            DiffSource::WorkingTree,
+            InputMode::Normal,
+            Vec::new(),
+            None,
+            None,
+        )
+        .expect("build app");
+        open_reviewed(&mut app, 0, Opened::SpaceExpanded);
+        app.diff_state.cursor_line = 0;
+        app.diff_state.scroll_offset = 0;
+        app
+    }
+
+    fn draw_diff(app: &mut App, mode: DiffViewMode) -> ratatui::buffer::Buffer {
+        let (w, h) = (100u16, 30u16);
+        let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
+        app.diff_view_mode = mode;
+        terminal
+            .draw(|frame| match mode {
+                DiffViewMode::Unified => {
+                    crate::ui::diff_unified::render_unified_diff(frame, app, Rect::new(0, 0, w, h));
+                }
+                DiffViewMode::SideBySide => {
+                    crate::ui::diff_side_by_side::render_side_by_side_diff(
+                        frame,
+                        app,
+                        Rect::new(0, 0, w, h),
+                    );
+                }
+            })
+            .expect("draw");
+        terminal.backend().buffer().clone()
+    }
+
+    /// Position of the first cell of `needle`.
+    fn cell_of(buffer: &ratatui::buffer::Buffer, needle: &str) -> (u16, u16) {
+        for y in 0..buffer.area.height {
+            let row: String = (0..buffer.area.width)
+                .map(|x| buffer[(x, y)].symbol().to_string())
+                .collect();
+            if let Some(byte) = row.find(needle) {
+                return (row[..byte].chars().count() as u16, y);
+            }
+        }
+        panic!("{needle:?} not drawn");
+    }
+
+    #[test]
+    fn r_hunk_code_is_dimmed_in_an_opened_reviewed_file_in_both_layouts() {
+        for mode in [DiffViewMode::Unified, DiffViewMode::SideBySide] {
+            for wrap in [true, false] {
+                let mut app = dim_app();
+                app.set_diff_wrap(wrap);
+                let theme = app.theme.clone();
+                let buffer = draw_diff(&mut app, mode);
+
+                let (x, y) = cell_of(&buffer, "dimmed_add");
+                let dimmed = &buffer[(x, y)];
+                assert_eq!(dimmed.fg, theme.fg_dim, "{mode:?} wrap={wrap}");
+                assert_eq!(dimmed.bg, theme.diff_add_bg, "{mode:?} wrap={wrap}");
+
+                let (px, py) = cell_of(&buffer, "plain_add");
+                let plain = &buffer[(px, py)];
+                assert_ne!(plain.fg, theme.fg_dim, "{mode:?} wrap={wrap}");
+                assert_eq!(plain.bg, theme.diff_add_bg, "{mode:?} wrap={wrap}");
+
+                // The add marker before the code keeps its colour.
+                let marker = |x: u16, y: u16| {
+                    (0..x)
+                        .rev()
+                        .map(|mx| &buffer[(mx, y)])
+                        .find(|cell| matches!(cell.symbol(), "+" | "▌"))
+                        .map(|cell| cell.fg)
+                        .expect("marker drawn")
+                };
+                assert_eq!(marker(x, y), marker(px, py), "{mode:?} wrap={wrap}");
+                assert_eq!(marker(x, y), theme.diff_add, "{mode:?} wrap={wrap}");
+            }
+        }
     }
 }

@@ -14,7 +14,7 @@ use crate::model::{LineOrigin, LineRange, LineSide};
 use crate::theme::Theme;
 use crate::ui::comment_panel;
 use crate::ui::diff_view::{
-    FileBody, append_eof_gap, append_file_preamble, append_gap_and_hunk_header,
+    FileBody, HunkBody, append_eof_gap, append_file_preamble, append_gap_and_hunk_header,
     apply_horizontal_scroll, comment_box_visible, comment_type_presentation, cursor_indicator,
     diff_stat_title, paint_cursor_line_highlight, paint_unified_diff_rows_with,
     paint_visual_selection_overlay, populate_row_to_annotation, push_comment_bar,
@@ -184,7 +184,7 @@ pub(super) fn render_unified_diff(frame: &mut Frame, app: &mut App, area: Rect) 
                 .unwrap_or(&crate::ui::diff_view::EMPTY_LINE_COMMENTS);
 
             for (hunk_idx, hunk) in file.hunks.iter().enumerate() {
-                if append_gap_and_hunk_header(
+                let body = append_gap_and_hunk_header(
                     app,
                     &mut lines,
                     &mut line_idx,
@@ -209,9 +209,12 @@ pub(super) fn render_unified_diff(frame: &mut Frame, app: &mut App, area: Rect) 
                             line_search,
                         );
                     },
-                ) {
-                    continue;
-                }
+                );
+                let dim = match body {
+                    HunkBody::Folded => continue,
+                    HunkBody::Full => false,
+                    HunkBody::Dimmed => true,
+                };
 
                 // Diff lines
                 let word_ranges = app.hunk_word_ranges(file_idx, hunk_idx);
@@ -332,6 +335,16 @@ pub(super) fn render_unified_diff(frame: &mut Frame, app: &mut App, area: Rect) 
                                 needle,
                                 search_style,
                             ));
+                        }
+                        // After word emphasis and search, which only set a
+                        // background (or reverse video), so both stay
+                        // visible. The indicator, line number and marker keep
+                        // their colours: the row fill reads the marker's.
+                        if dim {
+                            styles::dim_reviewed_code_spans(
+                                &mut line_spans[content_start..],
+                                &app.theme,
+                            );
                         }
                         line_spans.extend(eol_marker);
 

@@ -1,7 +1,8 @@
 //! `<leader>p` file picker: a modal list of the files on screen, with a
 //! `/`-filter draft shaped like the `:theme` picker's (`app/theme_picker.rs`).
-//! Jumping goes through `jump_to_file`, the path the file tree's `Enter`
-//! takes, so single-file view and tree selection follow along.
+//! Opening goes through `open_file_from_tree`, the path the file tree's
+//! `Enter` takes, so single-file view, tree selection and reveals of
+//! collapsed files follow along.
 
 use super::*;
 
@@ -37,8 +38,9 @@ impl App {
         self.exit_file_picker_mode();
     }
 
-    /// `Enter` on the picker itself: jump to the highlighted file the way the
-    /// file tree's `Enter` does, then close.
+    /// `Enter` on the picker itself: open the highlighted file the way the
+    /// file tree's `Enter` does (a collapsed or reviewed file is revealed,
+    /// marks kept), then close.
     ///
     /// The target is looked up again by display path: a background reload
     /// (PR refresh, diff watch) can replace `diff_files` while the picker is
@@ -53,10 +55,7 @@ impl App {
             file.display_path().display().to_string() == path && self.file_passes_filter(file)
         });
         match file_idx {
-            Some(file_idx) => {
-                self.jump_to_file(file_idx);
-                self.focused_panel = FocusedPanel::Diff;
-            }
+            Some(file_idx) => self.open_file_from_tree(file_idx),
             None => self.set_warning(format!("{path} is no longer in the diff")),
         }
     }

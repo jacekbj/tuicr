@@ -274,6 +274,77 @@ impl App {
         }
     }
 
+    /// `Enter` on a file in the tree or the file picker, or a click on its
+    /// tree row: show the file in the diff and focus it. A file collapsed as
+    /// reviewed, generated or by `Space` opens the way a summary jump opens
+    /// it: no reviewed mark changes, and it folds back when the cursor moves
+    /// to another file (`fold_back_revealed_file`). One reveal at a time.
+    pub fn open_file_from_tree(&mut self, file_idx: usize) {
+        let Some(path) = self
+            .diff_files
+            .get(file_idx)
+            .map(|file| file.display_path().clone())
+        else {
+            return;
+        };
+        // Clearing an earlier reveal first lets the jump measure the final
+        // rows. A hunk the summary revealed in this same file stays open.
+        let mut changed = false;
+        if self
+            .revealed_reviewed_file
+            .as_ref()
+            .is_some_and(|revealed| *revealed != path)
+        {
+            self.revealed_reviewed_file = None;
+            changed = true;
+        }
+        if self
+            .revealed_reviewed_hunk
+            .as_ref()
+            .is_some_and(|(revealed, _)| *revealed != path)
+        {
+            self.revealed_reviewed_hunk = None;
+            changed = true;
+        }
+        changed |= self.reveal_file_if_collapsed(file_idx);
+        if changed {
+            self.rebuild_annotations();
+        }
+        self.jump_to_file(file_idx);
+        self.focused_panel = FocusedPanel::Diff;
+        if self.is_file_idx_reviewed(file_idx) {
+            self.set_message("Reviewed file opened \u{00b7} marks kept");
+        }
+    }
+
+    /// `Space` on a file row in the tree: expand or collapse the file in the
+    /// diff, as `Space` there does, while focus stays in the tree. The diff
+    /// scrolls to the file's header.
+    pub fn toggle_file_collapse_from_tree(&mut self, file_idx: usize) {
+        if self.is_single_file_view {
+            self.set_message("Single-file view shows the whole file");
+            return;
+        }
+        // Collapsing a file revealed past `:set noreviewed` drops its tree
+        // row, so keep the selection on the same item, not the same index.
+        let tree_item = self.get_selected_tree_item();
+        self.toggle_file_collapse_for(file_idx);
+        self.restore_tree_selection(tree_item);
+    }
+
+    /// Select `item` again after tree rows may have shifted (a revealed
+    /// file folding back out of a filtered tree). Falls back to the current
+    /// file's row when the item is gone.
+    pub(in crate::app) fn restore_tree_selection(&mut self, item: Option<FileTreeItem>) {
+        let Some(item) = item else {
+            return;
+        };
+        match self.build_visible_items().iter().position(|i| *i == item) {
+            Some(idx) => self.file_list_state.select(idx),
+            None => self.ensure_valid_tree_selection(),
+        }
+    }
+
     fn ensure_valid_tree_selection(&mut self) {
         use std::path::Path;
 

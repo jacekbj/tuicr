@@ -335,6 +335,12 @@ fn dispatch_keeping_quit_warning(app: &mut App, invocation: impl Into<Invocation
 }
 
 fn dispatch_once(app: &mut App, invocation: Invocation) {
+    dispatch_once_inner(app, invocation);
+    // After the whole action, so a motion never sees rows shift under it.
+    app.fold_back_revealed_file();
+}
+
+fn dispatch_once_inner(app: &mut App, invocation: Invocation) {
     let in_review_pane = app.input_mode == InputMode::Normal;
     if handle_mode_independent_action(app, &invocation) {
         // Another action in a review pane withdraws the `q` warning.
@@ -545,6 +551,11 @@ pub fn map_normal_path_key(app: &App, key: KeyEvent) -> Action {
 }
 
 pub fn handle_mouse_event(app: &mut App, event: MouseEvent) {
+    handle_mouse_event_inner(app, event);
+    app.fold_back_revealed_file();
+}
+
+fn handle_mouse_event_inner(app: &mut App, event: MouseEvent) {
     let pos = Position::new(event.column, event.row);
     match event.kind {
         MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
@@ -722,10 +733,7 @@ fn handle_left_click(app: &mut App, pos: Position) {
         if let Some(item) = app.build_visible_items().get(idx).cloned() {
             match item {
                 FileTreeItem::Directory { path, .. } => app.toggle_directory(&path),
-                FileTreeItem::File { file_idx, .. } => {
-                    app.jump_to_file(file_idx);
-                    app.focused_panel = FocusedPanel::Diff;
-                }
+                FileTreeItem::File { file_idx, .. } => app.open_file_from_tree(file_idx),
             }
         }
         return;
@@ -1974,17 +1982,21 @@ pub fn handle_file_list_action(app: &mut App, action: Action) {
         Action::ScrollRight(n) => app.file_list_state.scroll_right(n),
         Action::MouseScrollDown(n) => app.file_list_viewport_scroll_down(n),
         Action::MouseScrollUp(n) => app.file_list_viewport_scroll_up(n),
-        Action::SelectFile | Action::ToggleExpand => {
-            if let Some(item) = app.get_selected_tree_item() {
-                match item {
-                    FileTreeItem::Directory { path, .. } => app.toggle_directory(&path),
-                    FileTreeItem::File { file_idx, .. } => {
-                        app.jump_to_file(file_idx);
-                        app.focused_panel = FocusedPanel::Diff;
-                    }
-                }
+        // `Enter` opens a file in the diff and focuses it, revealing it
+        // if it is collapsed; `Space` folds or unfolds it there and leaves
+        // focus in the tree. Both toggle a directory.
+        Action::SelectFile => match app.get_selected_tree_item() {
+            Some(FileTreeItem::Directory { path, .. }) => app.toggle_directory(&path),
+            Some(FileTreeItem::File { file_idx, .. }) => app.open_file_from_tree(file_idx),
+            None => {}
+        },
+        Action::ToggleExpand => match app.get_selected_tree_item() {
+            Some(FileTreeItem::Directory { path, .. }) => app.toggle_directory(&path),
+            Some(FileTreeItem::File { file_idx, .. }) => {
+                app.toggle_file_collapse_from_tree(file_idx)
             }
-        }
+            None => {}
+        },
         Action::ToggleReviewed => {
             if let Some(FileTreeItem::File { file_idx, .. }) = app.get_selected_tree_item() {
                 app.toggle_reviewed_for_file_idx(file_idx, false);

@@ -55,8 +55,8 @@ apply. The diff's current file starts selected.
 |-----|--------|
 | `j` / `↓` | Select next file |
 | `k` / `↑` | Select previous file |
-| `/` | Filter paths by case-insensitive substring; the list narrows as you type. `↑` / `↓` move the selection, `Enter` jumps to it and closes, `Esc` drops the filter and keeps the popup open |
-| `Enter` | Jump to the selected file, the same as `Enter` in the file tree (single-file view switches to it) |
+| `/` | Filter paths by case-insensitive substring; the list narrows as you type. `↑` / `↓` move the selection, `Enter` opens it and closes, `Esc` drops the filter and keeps the popup open |
+| `Enter` | Open the selected file, the same as `Enter` in the file tree: a reviewed or collapsed file opens with its marks kept (single-file view switches to it) |
 | `Esc` | Close without moving |
 
 ## Diff search
@@ -92,8 +92,8 @@ sections. See [Pinned help rows](CONFIG.md#pinned-help-rows).
 
 | Key | Action |
 |-----|--------|
-| `Space` | Toggle expand directory |
-| `Enter` | Expand directory / jump to file in diff |
+| `Space` | Toggle the directory; on a file, expand or collapse it in the diff (as `Space` in the diff) while focus stays in the tree; the diff scrolls to it |
+| `Enter` | Toggle the directory; on a file, open it in the diff and focus the diff. A reviewed, generated or collapsed file opens with its marks kept and folds back when you move to another file |
 | `o` | Expand all directories |
 | `O` | Collapse all directories |
 | `i` | Filter to files matching a regex (include) |
@@ -119,6 +119,12 @@ Percentages round down, so `100%` means nothing is left. The tree widens to fit
 the title within its usual cap; when it cannot, the title shortens to
 `Files · 3/12 · 41%h · 37%l`, then to `Files · 3/12`. A diff with no hunks (only
 binary files, say) shows the files count alone.
+
+A hunk marked with `R` folds to its `✓ @@` header. In a reviewed file you have
+opened (`Enter` in the tree or the file picker, a click on its tree row, `Space`,
+a summary jump, or single-file view), its marked hunks show their code, dimmed,
+so a file reviewed hunk by hunk can still be read. `[` / `]` still skip them and
+the progress counts are unchanged; opening a file never changes a mark.
 
 ### Filtering
 
@@ -165,7 +171,7 @@ Start a session with them hidden via `show_reviewed = false` in `config.toml`.
 
 `/` moves only the tree selection to the next matching path, expanding collapsed
 parents as needed, and leaves the diff viewport where it was — press `Enter` to
-jump the diff there. `n` / `N` step matches and wrap around. Search only ever
+open it in the diff. `n` / `N` step matches and wrap around. Search only ever
 considers files that pass the active filters.
 
 ## Panel focus
@@ -181,7 +187,7 @@ considers files that pass the active filters.
 | `<leader>f` | Toggle single-file view (also `:focus` / `:f`) |
 | `<leader>s` | Toggle commit selector visibility (also `:set commits!`) |
 | `<leader>n` | Toggle relative line numbers (also `:set relativenumber!`) |
-| `Enter` | Select file (when file list is focused) |
+| `Enter` | Open the selected file (when file list is focused) |
 
 ## Comment navigator
 
@@ -202,9 +208,9 @@ Remote rows the reviewer has not seen yet end in `new` ([GITHUB.md](GITHUB.md#ne
 | Key | Action |
 |-----|--------|
 | `r` | Toggle file reviewed (on the PR description: mark it reviewed and collapse it to one row) |
-| `R` | Toggle hunk reviewed (marking a file's last open hunk reviews the file) |
+| `R` | Toggle hunk reviewed (marking a file's last open hunk reviews the file); the hunk folds to its header, except in an opened reviewed file, where its code shows dimmed |
 | `s` | Mark the remote comment at the cursor seen, or new again (PR mode; [GITHUB.md](GITHUB.md#new-and-seen-comments)) |
-| `Space` | Expand / collapse the file under the cursor, independent of reviewed/generated status (diff panel; no effect in single-file view) |
+| `Space` | Expand / collapse the file under the cursor, independent of reviewed/generated status (diff panel; no effect in single-file view; also `Space` on a file row in the tree) |
 | `c` | Add line comment (or file comment if not on a diff line) |
 | `C` | Add file comment |
 | `<leader>c` | Add review comment |
@@ -229,7 +235,10 @@ collapses the file under the cursor, whether it is generated, reviewed, or neith
 without changing its reviewed mark. Pressing `r` on the file, `:clear`, or a change to
 the file's diff drops that override, so new or freshly reviewed changes fall back to
 the default. A collapsed header shows how many comments its hidden body holds
-(`· 2 comments`); `c`/`C` on the header, a summary jump, or `--line` opens the file.
+(`· 2 comments`); `c`/`C` on the header, a summary jump, `Enter` in the tree or the
+file picker, a click on its tree row, or `--line` opens the file until the cursor
+moves to another file, when it folds back. `Space` on an opened file collapses it;
+`Space` again keeps it open.
 `:set nogenerated` shows every generated file; see
 [Generated files](CONFIG.md#generated-files) for the config.
 
@@ -574,7 +583,7 @@ Mouse support is on by default. Disable with `mouse = false` in config.
 | Action | Effect |
 |--------|--------|
 | Wheel up / down | Scroll the panel under the cursor (file list, comment navigator, diff, commit list, or help popup) without moving the cursor line |
-| Click on a file | Jump to that file (lazygit-style) |
+| Click on a file | Open that file in the diff, as `Enter` in the tree does (a reviewed or collapsed file opens with its marks kept and folds back when you move to another file) |
 | Click on a directory | Expand or collapse it |
 | Click on a diff line | Position the cursor on that line |
 | Click on a commit | Toggle selection (or expand the row to load more) |

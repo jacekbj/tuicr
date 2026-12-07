@@ -54,3 +54,16 @@ fn backward_stops_at_zero_when_top_is_decoration() {
     let annotations = fixture();
     assert_eq!(skip_decoration_backward(&annotations, 0), 0);
 }
+
+#[test]
+fn forward_stops_at_a_collapsed_file_header_when_capped() {
+    // A collapsed file is one header row with no body and no Spacing.
+    let annotations = vec![
+        AnnotatedLine::FileHeader { file_idx: 0 }, // 0
+        AnnotatedLine::FileHeader { file_idx: 1 }, // 1 (collapsed)
+        AnnotatedLine::FileHeader { file_idx: 2 }, // 2
+        diff_line(2, 1),                           // 3
+    ];
+    assert_eq!(skip_decoration_forward(&annotations, 1, 1), 1);
+    assert_eq!(skip_decoration_forward(&annotations, 1, 3), 3);
+}

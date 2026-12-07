@@ -30,7 +30,7 @@ def main(s: Scenario) -> None:
     lines = tui.screen(join=False).split("\n")
     pinned = index_of(lines, r"│\s*Pinned\s")
     fold_copy = index_of(lines, FOLD_ROW + r".*· Navigation")
-    space_copy = index_of(lines, r"Space\s+Toggle expand directory\s+· File Tree")
+    space_copy = index_of(lines, r"Space\s+Toggle directory / fold file, stay in tree\s+· File Tree")
     custom = index_of(lines, r"gx\s+My pinned note")
     navigation = index_of(lines, r"│\s*Navigation\s")
     fold_original = index_of(lines, FOLD_ROW, navigation + 1) if navigation >= 0 else -1

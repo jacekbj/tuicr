@@ -1364,7 +1364,9 @@ mod tests {
             for file_reviewed in [false, true] {
                 let (mut app, path, _ids) = app_with_line_comments(&["reviewed comment"]);
                 app.diff_view_mode = diff_view_mode;
-                app.is_single_file_view = true;
+                // Continuous view: the file reads reviewed either way (its
+                // only hunk is marked) and folds to its header. Single-file
+                // view would show the opened file's `R` hunk in full.
                 let hunk_key = app.diff_files[0]
                     .hunk_review_key(0)
                     .expect("hunk review key");

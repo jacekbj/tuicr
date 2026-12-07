@@ -923,12 +923,26 @@ impl App {
             self.down_released_since_arm = false;
             self.up_released_since_arm = false;
             self.diff_state.current_file_idx = idx;
-            self.diff_state.cursor_line = self.calculate_file_scroll_offset(idx);
-            self.diff_state.cursor_line = skip_decoration_forward(
-                &self.line_annotations,
-                self.diff_state.cursor_line,
-                self.line_annotations.len().saturating_sub(1),
-            );
+            // Single-file view filters `line_annotations` by
+            // `current_file_idx`, so a file switch must rebuild them before
+            // the rows are measured: the decoration skip below would read the
+            // previous file's rows (a reviewed file's banner there skips a
+            // real row here), and click hit-testing would resolve against the
+            // previous file.
+            if self.is_single_file_view {
+                self.rebuild_annotations();
+            }
+            let start = self.calculate_file_scroll_offset(idx);
+            let height = self.effective_file_height(idx, &self.diff_files[idx]);
+            // Stay inside the target: a collapsed file is a single header
+            // row, and walking past it would land on the next file.
+            let last = if height == 0 {
+                self.line_annotations.len().saturating_sub(1)
+            } else {
+                (start + height - 1).min(self.max_cursor_line())
+            };
+            self.diff_state.cursor_line =
+                skip_decoration_forward(&self.line_annotations, start, last);
             let max_scroll = self.max_scroll_offset();
             self.diff_state.scroll_offset = self.diff_state.cursor_line.min(max_scroll);
 
@@ -944,13 +958,6 @@ impl App {
 
             if let Some(tree_idx) = self.file_idx_to_tree_idx(idx) {
                 self.file_list_state.select(tree_idx);
-            }
-
-            // Single-file view filters `line_annotations` by
-            // `current_file_idx`, so a file switch must rebuild them or
-            // click hit-testing would resolve against the previous file.
-            if self.is_single_file_view {
-                self.rebuild_annotations();
             }
         }
     }

@@ -11,6 +11,22 @@ pub fn dim_style(theme: &Theme) -> Style {
     Style::default().fg(theme.fg_dim)
 }
 
+/// Dim the code text of a hunk marked reviewed with `R` that is drawn in
+/// full (an opened reviewed file): the theme's dim foreground on the text
+/// only, keeping the add/del backgrounds, word emphasis and search hits.
+/// A span drawn in reversed video (word emphasis under named-color themes)
+/// would turn the dim foreground into a grey block, so it gets the terminal's
+/// dim modifier instead.
+pub fn dim_reviewed_code_spans(spans: &mut [ratatui::text::Span<'_>], theme: &Theme) {
+    for span in spans {
+        span.style = if span.style.add_modifier.contains(Modifier::REVERSED) {
+            span.style.add_modifier(Modifier::DIM)
+        } else {
+            span.style.patch(dim_style(theme))
+        };
+    }
+}
+
 pub fn diff_add_style(theme: &Theme) -> Style {
     Style::default().fg(theme.diff_add).bg(theme.diff_add_bg)
 }
@@ -365,5 +381,26 @@ mod tests {
                 visual_selection_style(&theme)
             )
         );
+    }
+
+    /// Reviewed-hunk dimming recolours plain code text but leaves a reversed
+    /// word-emphasis span its colours (a dim foreground would turn into a grey
+    /// block once reversed), dimming it with the modifier instead.
+    #[test]
+    fn dim_reviewed_code_spans_keeps_reversed_emphasis_readable() {
+        let theme = Theme::dark();
+        let plain = diff_add_style(&theme);
+        let reversed = plain.add_modifier(Modifier::REVERSED);
+        let mut spans = vec![
+            ratatui::text::Span::styled("code", plain),
+            ratatui::text::Span::styled("word", reversed),
+        ];
+
+        dim_reviewed_code_spans(&mut spans, &theme);
+
+        assert_eq!(spans[0].style.fg, Some(theme.fg_dim));
+        assert_eq!(spans[0].style.bg, plain.bg);
+        assert_eq!(spans[1].style.fg, reversed.fg);
+        assert!(spans[1].style.add_modifier.contains(Modifier::DIM));
     }
 }

@@ -1189,3 +1189,38 @@ fn should_fold_a_bot_thread_from_a_diff_line_that_also_anchors_a_human_thread() 
         }
     );
 }
+
+#[test]
+fn reanchor_should_keep_a_spacing_cursor_in_its_file_when_a_file_above_folds() {
+    use crate::app::comment_display::reanchor;
+    let line = |file_idx: usize| AnnotatedLine::DiffLine {
+        file_idx,
+        hunk_idx: 0,
+        line_idx: 0,
+        old_lineno: None,
+        new_lineno: Some(1),
+    };
+    let old = vec![
+        AnnotatedLine::FileHeader { file_idx: 0 },
+        line(0),
+        AnnotatedLine::Spacing,
+        AnnotatedLine::FileHeader { file_idx: 1 },
+        line(1),
+        AnnotatedLine::Spacing, // cursor: file 1's closing row
+        AnnotatedLine::FileHeader { file_idx: 2 },
+        line(2),
+        AnnotatedLine::Spacing,
+    ];
+    // File 0 folds to its header, which has no Spacing.
+    let new = vec![
+        AnnotatedLine::FileHeader { file_idx: 0 },
+        AnnotatedLine::FileHeader { file_idx: 1 },
+        line(1),
+        AnnotatedLine::Spacing,
+        AnnotatedLine::FileHeader { file_idx: 2 },
+        line(2),
+        AnnotatedLine::Spacing,
+    ];
+
+    assert_eq!(reanchor(&old, 5, &new), Some(3));
+}

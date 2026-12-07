@@ -53,7 +53,7 @@ impl App {
     /// already exist by then, built with the default rules in `App::new`.
     pub fn apply_comment_authors_config(&mut self, authors: BTreeMap<String, AuthorDisplayMode>) {
         if self.remote_display.set_authors(authors) {
-            self.refresh_comment_display(None);
+            self.rebuild_annotations_keeping_cursor(None);
         }
     }
 
@@ -111,7 +111,7 @@ impl App {
             return;
         }
         self.remote_display.toggle_unfolded(surface, &key);
-        self.refresh_comment_display(Some(target.annotation()));
+        self.rebuild_annotations_keeping_cursor(Some(target.annotation()));
         self.set_message(if unfolded {
             "Unfolded comment"
         } else {
@@ -147,7 +147,7 @@ impl App {
             }
         }
         if changed {
-            self.refresh_comment_display(None);
+            self.rebuild_annotations_keeping_cursor(None);
         }
         if shown == 0 {
             self.set_message("No folded comments shown");
@@ -164,7 +164,7 @@ impl App {
             return;
         }
         if self.remote_display.fold_all() > 0 {
-            self.refresh_comment_display(None);
+            self.rebuild_annotations_keeping_cursor(None);
         }
         self.set_message("Folded all comments");
     }
@@ -182,7 +182,7 @@ impl App {
         }
         if self.remote_display.show_hidden() != show {
             self.remote_display.set_show_hidden(show);
-            self.refresh_comment_display(None);
+            self.rebuild_annotations_keeping_cursor(None);
         }
         self.set_message(if show {
             "Showing comments by hidden authors"
@@ -398,12 +398,16 @@ impl App {
         threads.chain(summaries).chain(issues).collect()
     }
 
-    /// Rebuild the rows after a fold or hide change and keep the cursor on
-    /// the same thing, at the same screen row: on `focus`'s first row when
-    /// given (the comment `za` toggled; its header stays where it was drawn),
-    /// else on the row the cursor was on. Rows come and go above the cursor,
-    /// so its old index means nothing.
-    fn refresh_comment_display(&mut self, focus: Option<AnnotatedLine>) {
+    /// Rebuild the rows after rows above the cursor may have come or gone
+    /// (a comment fold or hide change, a revealed file folding back, a hunk
+    /// mark) and keep the cursor on the same thing, at the same screen row:
+    /// on `focus`'s first row when given (the comment `za` toggled; its
+    /// header stays where it was drawn), else on the row the cursor was on.
+    /// Its old index means nothing once rows above it change.
+    pub(in crate::app) fn rebuild_annotations_keeping_cursor(
+        &mut self,
+        focus: Option<AnnotatedLine>,
+    ) {
         let old = self.line_annotations.clone();
         let cursor = self.diff_state.cursor_line.min(old.len().saturating_sub(1));
         let scroll = self.diff_state.scroll_offset;
@@ -447,8 +451,22 @@ impl App {
 /// owned it is now hidden). When the cursor's row is gone
 /// (a comment just hidden), a remote thread falls back to its first drawn
 /// row, then any row before the cursor that still exists.
-fn reanchor(old: &[AnnotatedLine], cursor: usize, new: &[AnnotatedLine]) -> Option<usize> {
+pub(in crate::app) fn reanchor(
+    old: &[AnnotatedLine],
+    cursor: usize,
+    new: &[AnnotatedLine],
+) -> Option<usize> {
     let current = old.get(cursor)?;
+    // `Spacing` closes every drawn file and carries no identity, so its rank
+    // shifts when a file above folds to its header (a collapsed file has no
+    // `Spacing`). Anchor on the row before it, which belongs to the same file.
+    if matches!(current, AnnotatedLine::Spacing)
+        && cursor > 0
+        && let Some(prev) = reanchor(old, cursor - 1, new)
+        && matches!(new.get(prev + 1), Some(AnnotatedLine::Spacing))
+    {
+        return Some(prev + 1);
+    }
     if let AnnotatedLine::RemoteThreadLine { thread_idx, .. } = current
         && closes_thread(old, cursor + 1, *thread_idx)
         && let Some(footer) = new.iter().rposition(|annotation| {

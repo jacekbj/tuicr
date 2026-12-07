@@ -13,7 +13,7 @@ use crate::model::{DiffLine, LineOrigin, LineRange, LineSide};
 use crate::theme::Theme;
 use crate::ui::comment_panel;
 use crate::ui::diff_view::{
-    FileBody, append_eof_gap, append_file_preamble, append_gap_and_hunk_header,
+    FileBody, HunkBody, append_eof_gap, append_file_preamble, append_gap_and_hunk_header,
     apply_horizontal_scroll, comment_box_row, comment_type_presentation, cursor_indicator,
     diff_stat_title, line_number_cell, paint_cursor_line_highlight, paint_visual_selection_overlay,
     populate_row_to_annotation, scroll_comment_input_into_view, skip_comment_box, stage_cell,
@@ -529,7 +529,7 @@ pub(super) fn render_side_by_side_diff(frame: &mut Frame, app: &mut App, area: R
                 .unwrap_or(&crate::ui::diff_view::EMPTY_LINE_COMMENTS);
 
             for (hunk_idx, hunk) in file.hunks.iter().enumerate() {
-                if append_gap_and_hunk_header(
+                let body = append_gap_and_hunk_header(
                     app,
                     &mut lines,
                     &mut line_idx,
@@ -541,12 +541,16 @@ pub(super) fn render_side_by_side_diff(frame: &mut Frame, app: &mut App, area: R
                     |lines, line_idx, expanded_line| {
                         render_sbs_expanded_context_line(lines, line_idx, expanded_line, &ctx);
                     },
-                ) {
-                    continue;
-                }
+                );
+                let dim = match body {
+                    HunkBody::Folded => continue,
+                    HunkBody::Full => false,
+                    HunkBody::Dimmed => true,
+                };
 
                 // Process diff lines in side-by-side format
                 let word_ranges = app.hunk_word_ranges(file_idx, hunk_idx);
+                let hunk_start = line_idx;
                 let (new_line_idx, cursor_info) = render_hunk_lines_side_by_side(
                     &hunk.lines,
                     word_ranges.as_deref(),
@@ -556,6 +560,18 @@ pub(super) fn render_side_by_side_diff(frame: &mut Frame, app: &mut App, area: R
                     line_idx,
                     &mut lines,
                 );
+                // Diff rows are drawn from their meta (wrapped and panned
+                // alike); comment rows inside the hunk have none and keep
+                // their colours.
+                if dim {
+                    let mut meta = ctx.sbs_meta.borrow_mut();
+                    for idx in hunk_start..new_line_idx {
+                        if let Some(row) = meta.get_mut(&idx) {
+                            styles::dim_reviewed_code_spans(&mut row.left_content, ctx.theme);
+                            styles::dim_reviewed_code_spans(&mut row.right_content, ctx.theme);
+                        }
+                    }
+                }
                 line_idx = new_line_idx;
                 if let Some((line, col, box_start, box_end, annotations_replaced)) = cursor_info {
                     input.cursor_logical_line = Some(line);
