@@ -13,7 +13,7 @@
 use std::io;
 use std::path::{Component, Path, PathBuf};
 
-use crate::forge::traits::PrSessionKey;
+use crate::forge::traits::{ForgeKind, PrSessionKey};
 
 /// Length of the abbreviated SHA used in snapshot directory names and status
 /// messages. Matches the short SHAs the PR panel already displays.
@@ -209,6 +209,190 @@ pub(in crate::app) fn materialize(root: &Path, path: &Path, content: &str) -> io
             }
         }
         Err(err) => Err(err.error),
+    }
+}
+
+/// Why the editor got a snapshot of the PR head instead of the checkout's
+/// copy of the file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::app) enum SnapshotReason {
+    /// The PR was opened without a local clone of its repository.
+    NoCheckout,
+    /// The checkout is at another commit; `None` when its HEAD could not be
+    /// read.
+    CheckoutElsewhere {
+        checkout: PathBuf,
+        local_head: Option<String>,
+    },
+    /// The checkout is at the PR head, and git reports the file changed or
+    /// deleted (or could not tell).
+    LocalChanges { checkout: PathBuf },
+    /// The checkout is at the PR head and git reports the file clean, yet its
+    /// bytes differ from the committed blob: line-ending conversion, a
+    /// filter such as Git LFS, a symlink, or text that is not UTF-8.
+    WorktreeDiffers { checkout: PathBuf },
+}
+
+impl SnapshotReason {
+    /// Classify a snapshot fallback from the checkout (if any), the commit
+    /// its HEAD names (if it could be read), and, only when that is the PR
+    /// head, whether git reports the file modified.
+    pub(in crate::app) fn classify(
+        checkout: Option<&Path>,
+        local_head: Option<String>,
+        pr_head: &str,
+        modified: impl FnOnce() -> Option<bool>,
+    ) -> Self {
+        let Some(checkout) = checkout else {
+            return Self::NoCheckout;
+        };
+        let checkout = checkout.to_path_buf();
+        match local_head {
+            // Some forges send abbreviated hashes (Bitbucket: 12 digits).
+            Some(local) if same_commit(&local, pr_head) => match modified() {
+                Some(false) => Self::WorktreeDiffers { checkout },
+                Some(true) | None => Self::LocalChanges { checkout },
+            },
+            local_head => Self::CheckoutElsewhere {
+                checkout,
+                local_head,
+            },
+        }
+    }
+}
+
+fn same_commit(a: &str, b: &str) -> bool {
+    !a.is_empty() && !b.is_empty() && (a.starts_with(b) || b.starts_with(a))
+}
+
+/// The warning shown the first time, per PR head, that `e` opens a
+/// snapshot instead of the checkout's file.
+///
+/// A snapshot lives outside the repository, so the editor's language server
+/// finds no project around it (no build config, dependencies or environment)
+/// and imports and code navigation stop working. Without a warning that reads
+/// as navigation being broken.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::app) struct SnapshotNotice {
+    /// Full PR head SHA, to show the warning once per head.
+    pub(in crate::app) head_sha: String,
+    /// One status-bar row. Short enough, with the `[:messages]` tag and the
+    /// mode chip, for a 100-column terminal.
+    pub(in crate::app) summary: String,
+    /// What `:messages` shows.
+    pub(in crate::app) details: String,
+}
+
+impl SnapshotNotice {
+    pub(in crate::app) fn new(
+        key: &PrSessionKey,
+        display_path: &str,
+        snapshot: &Path,
+        reason: &SnapshotReason,
+    ) -> Self {
+        let head = short_sha(&key.head_sha);
+        let cause = match reason {
+            SnapshotReason::NoCheckout => "no local checkout".to_string(),
+            SnapshotReason::CheckoutElsewhere {
+                local_head: Some(local),
+                ..
+            } => format!("checkout {}, PR head {head}", short_sha(local)),
+            SnapshotReason::CheckoutElsewhere {
+                local_head: None, ..
+            } => format!("checkout not at PR head {head}"),
+            SnapshotReason::LocalChanges { .. } => "file has local changes".to_string(),
+            SnapshotReason::WorktreeDiffers { .. } => {
+                format!("local file differs from PR head {head}")
+            }
+        };
+        let summary = format!("Read-only PR copy, no code navigation: {cause}");
+
+        let why = match reason {
+            SnapshotReason::NoCheckout => format!(
+                "tuicr pr was not started from a clone of {}, so there is no local file to open.",
+                key.repository.display_name()
+            ),
+            SnapshotReason::CheckoutElsewhere {
+                checkout,
+                local_head: Some(local),
+            } => format!(
+                "The checkout at {} is at {}, and the PR head is {head}.",
+                checkout.display(),
+                short_sha(local)
+            ),
+            SnapshotReason::CheckoutElsewhere {
+                checkout,
+                local_head: None,
+            } => format!(
+                "tuicr could not read the HEAD of the checkout at {}, so it cannot tell \
+                 whether it is at the PR head ({head}).",
+                checkout.display()
+            ),
+            SnapshotReason::LocalChanges { checkout } => format!(
+                "The checkout at {} is at the PR head ({head}), but git reports \
+                 {display_path} changed or deleted there.",
+                checkout.display()
+            ),
+            SnapshotReason::WorktreeDiffers { checkout } => format!(
+                "The checkout at {} is at the PR head ({head}) and git reports no \
+                 changes to {display_path}, but the file on disk is not byte for byte \
+                 the committed one: line-ending conversion, a filter such as Git LFS, \
+                 a symlink, or text that is not UTF-8. tuicr opens the checkout's file \
+                 only when it matches exactly.",
+                checkout.display()
+            ),
+        };
+        let fix = match reason {
+            // Committing would move HEAD off the PR head: no help.
+            SnapshotReason::LocalChanges { .. } => format!(
+                "Stash or discard your changes to {display_path} (git stash, git restore), \
+                 then open it again."
+            ),
+            SnapshotReason::WorktreeDiffers { checkout } => format!(
+                "Open {} from your editor directly; the checkout is at the PR head.",
+                checkout.join(display_path).display()
+            ),
+            SnapshotReason::NoCheckout => format!(
+                "Run tuicr pr from a clone of the repository with the PR head checked out \
+                 ({}).",
+                checkout_command(key)
+            ),
+            SnapshotReason::CheckoutElsewhere { .. } => format!(
+                "Check out the PR head ({}) and open the file again, or run tuicr pr from \
+                 a worktree at the PR head.",
+                checkout_command(key)
+            ),
+        };
+        let details = format!(
+            "Opened {display_path} @ {head} as a read-only copy outside the checkout:\n\
+             {}\n\n\
+             The copy has no project around it (no build config, dependencies or \
+             environment), so the editor's language server cannot resolve imports, and \
+             go to definition and find references do not work.\n\n\
+             Why: {why}\n\n\
+             To open the real file: {fix}\n\n\
+             This warning shows once per PR head; later opens say \"(read-only PR copy)\".",
+            snapshot.display()
+        );
+        Self {
+            head_sha: key.head_sha.clone(),
+            summary,
+            details,
+        }
+    }
+}
+
+/// The command that checks out the PR head locally, for the forges whose CLI
+/// has one; otherwise the commit to check out.
+fn checkout_command(key: &PrSessionKey) -> String {
+    let number = key.number;
+    match key.repository.kind {
+        ForgeKind::GitHub => format!("gh pr checkout {number}"),
+        ForgeKind::GitLab => format!("glab mr checkout {number}"),
+        ForgeKind::Gitea => format!("tea pr checkout {number}"),
+        ForgeKind::Bitbucket | ForgeKind::AzureDevOps | ForgeKind::Gerrit => {
+            format!("git checkout {}", short_sha(&key.head_sha))
+        }
     }
 }
 
@@ -430,5 +614,169 @@ mod tests {
         private_dir(&path).unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
         assert!(private_dir(&path).is_err());
+    }
+
+    #[test]
+    fn snapshot_reason_tells_local_changes_from_another_commit() {
+        let checkout = Path::new("/repo");
+        let path = checkout.to_path_buf();
+        let head = "1a2b3c4d5e6f7a8b";
+        let local = || Some(head.to_string());
+        let unasked = || -> Option<bool> { panic!("git status asked off the PR head") };
+        assert_eq!(
+            SnapshotReason::classify(None, None, head, unasked),
+            SnapshotReason::NoCheckout
+        );
+        assert_eq!(
+            SnapshotReason::classify(Some(checkout), local(), head, || Some(true)),
+            SnapshotReason::LocalChanges {
+                checkout: path.clone()
+            }
+        );
+        // Unknown counts as changed: the advice to stash is harmless.
+        assert_eq!(
+            SnapshotReason::classify(Some(checkout), local(), head, || None),
+            SnapshotReason::LocalChanges {
+                checkout: path.clone()
+            }
+        );
+        assert_eq!(
+            SnapshotReason::classify(Some(checkout), local(), head, || Some(false)),
+            SnapshotReason::WorktreeDiffers {
+                checkout: path.clone()
+            }
+        );
+        // Bitbucket sends 12-digit hashes; git gives the full one.
+        assert_eq!(
+            SnapshotReason::classify(Some(checkout), local(), &head[..12], || Some(true)),
+            SnapshotReason::LocalChanges {
+                checkout: path.clone()
+            }
+        );
+        assert_eq!(
+            SnapshotReason::classify(Some(checkout), Some("ffff".repeat(10)), head, unasked),
+            SnapshotReason::CheckoutElsewhere {
+                checkout: path.clone(),
+                local_head: Some("ffff".repeat(10)),
+            }
+        );
+        assert_eq!(
+            SnapshotReason::classify(Some(checkout), None, head, unasked),
+            SnapshotReason::CheckoutElsewhere {
+                checkout: path,
+                local_head: None,
+            }
+        );
+    }
+
+    #[test]
+    fn snapshot_notice_names_both_commits_and_the_checkout_command() {
+        let reason = SnapshotReason::CheckoutElsewhere {
+            checkout: PathBuf::from("/repo"),
+            local_head: Some("9f8e7d6c5b4a".to_string()),
+        };
+        let notice = SnapshotNotice::new(&key(), "src/a.ts", Path::new("/cache/a.ts"), &reason);
+        assert_eq!(
+            notice.summary,
+            "Read-only PR copy, no code navigation: checkout 9f8e7d6, PR head 1a2b3c4"
+        );
+        assert!(notice.details.contains("/cache/a.ts"), "{}", notice.details);
+        assert!(
+            notice
+                .details
+                .contains("The checkout at /repo is at 9f8e7d6, and the PR head is 1a2b3c4."),
+            "{}",
+            notice.details
+        );
+        assert!(
+            notice.details.contains("gh pr checkout 624"),
+            "{}",
+            notice.details
+        );
+        assert_eq!(notice.head_sha, "1a2b3c4d5e6f7a8b");
+    }
+
+    /// With `[:messages]`, the padding and the ` NORMAL ` chip, every summary
+    /// fits a 100-column status bar, so the cause is never cut off.
+    #[test]
+    fn snapshot_notice_summaries_fit_a_narrow_status_bar() {
+        let checkout = PathBuf::from("/repo");
+        let long_path = "src/components/dashboard/widgets/AnExtremelyLongComponentName.tsx";
+        for reason in [
+            SnapshotReason::NoCheckout,
+            SnapshotReason::CheckoutElsewhere {
+                checkout: checkout.clone(),
+                local_head: Some("9f8e7d6c5b4a".to_string()),
+            },
+            SnapshotReason::CheckoutElsewhere {
+                checkout: checkout.clone(),
+                local_head: None,
+            },
+            SnapshotReason::LocalChanges {
+                checkout: checkout.clone(),
+            },
+            SnapshotReason::WorktreeDiffers {
+                checkout: checkout.clone(),
+            },
+        ] {
+            let notice = SnapshotNotice::new(&key(), long_path, Path::new("/c"), &reason);
+            let width = " NORMAL ".len() + " [:messages] ".len() + notice.summary.len() + 1;
+            assert!(width <= 100, "{width}: {}", notice.summary);
+        }
+    }
+
+    #[test]
+    fn snapshot_notice_for_local_changes_says_to_set_them_aside() {
+        let reason = SnapshotReason::LocalChanges {
+            checkout: PathBuf::from("/repo"),
+        };
+        let notice = SnapshotNotice::new(&key(), "src/a.ts", Path::new("/cache/a.ts"), &reason);
+        assert!(notice.summary.ends_with("file has local changes"));
+        assert!(
+            notice
+                .details
+                .contains("Stash or discard your changes to src/a.ts"),
+            "{}",
+            notice.details
+        );
+        assert!(!notice.details.contains("Commit"), "{}", notice.details);
+        assert!(
+            !notice.details.contains("gh pr checkout"),
+            "{}",
+            notice.details
+        );
+    }
+
+    #[test]
+    fn snapshot_notice_for_a_clean_file_that_differs_does_not_blame_local_changes() {
+        let reason = SnapshotReason::WorktreeDiffers {
+            checkout: PathBuf::from("/repo"),
+        };
+        let notice = SnapshotNotice::new(&key(), "src/a.bat", Path::new("/cache/a.bat"), &reason);
+        assert!(
+            notice
+                .summary
+                .ends_with("local file differs from PR head 1a2b3c4")
+        );
+        assert!(notice.details.contains("line-ending"), "{}", notice.details);
+        assert!(
+            notice.details.contains("/repo/src/a.bat"),
+            "{}",
+            notice.details
+        );
+        assert!(!notice.details.contains("stash"), "{}", notice.details);
+    }
+
+    #[test]
+    fn checkout_command_follows_the_forge() {
+        let on = |kind: ForgeKind| {
+            let mut key = key();
+            key.repository.kind = kind;
+            checkout_command(&key)
+        };
+        assert_eq!(on(ForgeKind::GitHub), "gh pr checkout 624");
+        assert_eq!(on(ForgeKind::GitLab), "glab mr checkout 624");
+        assert_eq!(on(ForgeKind::Gitea), "tea pr checkout 624");
+        assert_eq!(on(ForgeKind::Gerrit), "git checkout 1a2b3c4");
     }
 }

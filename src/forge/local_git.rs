@@ -93,6 +93,40 @@ pub(crate) fn read_blob(repo_root: &Path, sha: &str, path: &Path) -> Option<Stri
     show_object_unchecked(repo_root, &spec)
 }
 
+/// The full SHA of the commit checked out at `repo_root`.
+///
+/// `None` on any failure: not a checkout, an unborn branch, or `git` not on
+/// PATH.
+pub(crate) fn head_commit(repo_root: &Path) -> Option<String> {
+    let out = run_git_probe(
+        repo_root,
+        ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]
+            .iter()
+            .map(|s| OsStr::new(*s)),
+    )
+    .ok()?;
+    let sha = out.trim();
+    is_hex_object_id(sha).then(|| sha.to_string())
+}
+
+/// Whether git reports `path` (relative to `repo_root`) changed, deleted or
+/// untracked in the working tree or the index. `None` when git fails.
+pub(crate) fn path_modified(repo_root: &Path, path: &Path) -> Option<bool> {
+    let out = run_git_probe(
+        repo_root,
+        [
+            OsStr::new("--literal-pathspecs"),
+            OsStr::new("status"),
+            OsStr::new("--porcelain"),
+            OsStr::new("--untracked-files=all"),
+            OsStr::new("--"),
+            path.as_os_str(),
+        ],
+    )
+    .ok()?;
+    Some(!out.trim().is_empty())
+}
+
 /// Whether the commit `sha` exists in the checkout at `repo_root`.
 pub(crate) fn commit_present(repo_root: &Path, sha: &str) -> bool {
     is_hex_object_id(sha) && object_exists_unchecked(repo_root, &format!("{sha}^{{commit}}"))
@@ -175,6 +209,32 @@ mod tests {
     use super::*;
     use crate::process::run_command_output;
     use std::path::PathBuf;
+
+    #[test]
+    fn head_commit_and_path_modified_read_the_checkout() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let sha = init_repo_with_commit(dir.path(), &["c"]);
+        assert_eq!(head_commit(dir.path()), Some(sha));
+        assert_eq!(
+            path_modified(dir.path(), Path::new("file.txt")),
+            Some(false)
+        );
+
+        std::fs::write(dir.path().join("file.txt"), "changed\n").expect("write");
+        assert_eq!(path_modified(dir.path(), Path::new("file.txt")), Some(true));
+        // A pathspec glob must not match other files.
+        assert_eq!(path_modified(dir.path(), Path::new("*.md")), Some(false));
+
+        std::fs::remove_file(dir.path().join("file.txt")).expect("remove");
+        assert_eq!(path_modified(dir.path(), Path::new("file.txt")), Some(true));
+    }
+
+    #[test]
+    fn head_commit_is_none_outside_a_checkout() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        assert_eq!(head_commit(dir.path()), None);
+        assert_eq!(path_modified(dir.path(), Path::new("file.txt")), None);
+    }
 
     #[test]
     fn reads_a_blob_at_a_commit() {

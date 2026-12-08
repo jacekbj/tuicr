@@ -33,6 +33,30 @@ impl App {
         self.set_message_inner(msg, MessageType::Warning, None);
     }
 
+    /// Drop a sticky warning with details, so a spinner that only shows
+    /// while no message is up (PR reload, range load, submit) can show.
+    pub(crate) fn clear_detailed_warning(&mut self) {
+        if self.message.as_ref().is_some_and(|message| {
+            message.message_type == MessageType::Warning && message.details.is_some()
+        }) {
+            self.message = None;
+        }
+    }
+
+    /// A sticky warning with a longer explanation behind `:messages`, for one
+    /// that does not fit the status bar and must not be missed while the
+    /// user's attention is elsewhere, such as in an editor pane.
+    pub fn set_sticky_warning_with_details(
+        &mut self,
+        msg: impl Into<String>,
+        details: impl Into<String>,
+    ) {
+        self.set_sticky_warning(msg);
+        if let Some(message) = self.message.as_mut() {
+            message.details = Some(details.into());
+        }
+    }
+
     fn set_message_inner(
         &mut self,
         msg: impl Into<String>,
@@ -40,6 +64,8 @@ impl App {
         ttl: Option<Duration>,
     ) {
         if self.input_mode == InputMode::MessageDetails {
+            // Only an error keeps the overlay open; a sticky warning's
+            // details are attached after this, so it closes the overlay too.
             if message_type == MessageType::Error {
                 self.help_state.scroll_offset = 0;
             } else {
@@ -50,6 +76,7 @@ impl App {
             content: msg.into(),
             message_type,
             expires_at: ttl.map(|d| Instant::now() + d),
+            details: None,
         });
     }
 
@@ -109,16 +136,12 @@ impl App {
     }
 
     pub fn open_message_details(&mut self) {
-        if self
-            .message
-            .as_ref()
-            .is_some_and(|message| message.message_type == MessageType::Error)
-        {
+        if self.message.as_ref().is_some_and(Message::has_details) {
             self.overlay_return_mode = self.input_mode;
             self.input_mode = InputMode::MessageDetails;
             self.help_state.scroll_offset = 0;
         } else {
-            self.set_message("No current error");
+            self.set_message("No current error or warning details");
         }
     }
 

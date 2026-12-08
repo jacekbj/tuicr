@@ -618,9 +618,11 @@ fn main() -> anyhow::Result<()> {
                                     ""
                                 };
                                 app.set_message(format!("Opened {}{place}{hint}", target.label));
+                                app.show_pending_editor_notice();
                             }
                             Ok(Ok(EditorOutcome::Finished)) => {
                                 app.reload_after_editor(&target.label);
+                                app.show_pending_editor_notice();
                             }
                             Ok(Ok(EditorOutcome::NoSplitPanes)) => {
                                 app.set_warning(

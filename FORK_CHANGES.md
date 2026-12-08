@@ -7,6 +7,36 @@ don't conflict with it.
 
 Each entry says what changed, how to use it, and where it landed.
 
+## 2026-12-08: Warn when the editor opens a read-only PR copy
+
+Merged into `main` directly, without a PR.
+
+- In `tuicr pr`, `e` (and `<leader>v` / `<leader>x`) open a read-only copy
+  of the PR's file from the cache dir when the checkout does not hold the PR
+  head's version. The copy has no project around it, so imports and code
+  navigation do not work, and the only sign was `(read-only PR copy)` in a
+  3-second message. The first time a PR head's copy opens, a warning now
+  stays in the status bar until the next message (or until a PR reload,
+  range load or submit starts, so their spinners show):
+  `[:messages] Read-only PR copy, no code navigation: checkout 9f8e7d6, PR
+  head 1a2b3c4`. Other causes: `file has local changes` (git reports it
+  changed), `local file differs from PR head …` (git sees no change, but
+  the bytes differ: line endings, Git LFS, a symlink, non-UTF-8 text), or
+  `no local checkout`.
+- `:messages` shows the full explanation: the copy's path, why, and how to
+  get the real file (`gh pr checkout <N>`, `glab mr checkout <N>`,
+  `tea pr checkout <N>`, otherwise `git checkout <sha>`, or a worktree at
+  the PR head; for local changes, stash or discard them).
+- Once per PR head per session; later opens show the plain message. Files
+  the PR deletes get no warning.
+- `:messages` now opens for a warning that carries details (marked
+  `[:messages]`), not only for errors.
+- Left out on purpose: a notice at startup when the checkout is not at the
+  PR head.
+- Docs: `docs/KEYBINDINGS.md`, `?` help. Tests: unit tests in
+  `src/app/editor_target.rs`, `src/app/tests/single_file_view_tests.rs`,
+  `src/ui/status_bar.rs`; e2e `pr/editor_snapshot_warns_once` (new).
+
 ## 2026-12-07: Merged upstream (keymap refactor)
 
 - Upstream now resolves every key through one table, `DEFAULT_BINDINGS` in

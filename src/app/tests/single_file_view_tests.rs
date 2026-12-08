@@ -480,6 +480,151 @@ fn pr_editor_target_snapshots_a_deleted_file_under_the_base_sha() {
     );
 }
 
+/// Run `f` with snapshots written under a temp dir instead of the real cache.
+fn with_snapshot_base<T>(f: impl FnOnce() -> T) -> T {
+    let base = tempfile::tempdir().expect("tempdir");
+    crate::app::editor_target::TEST_BASE.with(|b| *b.borrow_mut() = Some(base.path().join("s")));
+    let out = f();
+    crate::app::editor_target::TEST_BASE.with(|b| *b.borrow_mut() = None);
+    out
+}
+
+/// A checkout at a commit of its own, so its HEAD is not the PR head.
+fn git_checkout_at_other_commit(dir: &std::path::Path) -> String {
+    crate::forge::local_git::test_support::init_repo_with_commit(dir, &["other"])
+}
+
+fn sticky_warning(app: &App) -> &Message {
+    let message = app.message.as_ref().expect("message");
+    assert_eq!(message.message_type, MessageType::Warning, "{message:?}");
+    assert_eq!(message.expires_at, None, "{message:?}");
+    message
+}
+
+#[test]
+fn pr_editor_target_warns_once_when_the_checkout_is_at_another_commit() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let local_head = git_checkout_at_other_commit(dir.path());
+    let (mut app, head_sha, _) = pr_app(
+        FakeForgeBackend::serving(Some(dir.path().to_path_buf())),
+        vec![file("main.rs", vec![hunk(1, 1)])],
+    );
+
+    with_snapshot_base(|| app.queue_editor_for_focused_item());
+    let target = app.take_pending_editor_target().expect("editor target");
+    assert!(
+        target.label.ends_with("(read-only PR copy)"),
+        "{}",
+        target.label
+    );
+    app.set_message(format!("Opened {}", target.label));
+    app.show_pending_editor_notice();
+
+    let message = sticky_warning(&app);
+    assert!(message.has_details());
+    assert!(
+        message.content.contains(&local_head[..7]),
+        "{}",
+        message.content
+    );
+    assert!(
+        message.content.contains(&head_sha[..7]),
+        "{}",
+        message.content
+    );
+    assert!(
+        message.content.contains("code navigation"),
+        "{}",
+        message.content
+    );
+    let details = message.details.as_deref().expect("details");
+    assert!(details.contains("gh pr checkout 7"), "{details}");
+    assert!(
+        details.contains(&target.path.display().to_string()),
+        "{details}"
+    );
+
+    // Same head again: the plain message stays.
+    with_snapshot_base(|| app.queue_editor_for_focused_item());
+    let target = app.take_pending_editor_target().expect("editor target");
+    app.set_message(format!("Opened {}", target.label));
+    app.show_pending_editor_notice();
+    let message = app.message.as_ref().expect("message");
+    assert_eq!(message.message_type, MessageType::Info, "{message:?}");
+}
+
+#[test]
+fn pr_editor_target_warns_about_a_missing_checkout() {
+    let (mut app, _, _) = pr_app(
+        FakeForgeBackend::serving(None),
+        vec![file("main.rs", vec![hunk(1, 1)])],
+    );
+
+    with_snapshot_base(|| app.queue_editor_for_focused_item());
+    assert!(app.take_pending_editor_target().is_some());
+    app.show_pending_editor_notice();
+
+    let message = sticky_warning(&app);
+    assert!(
+        message.content.contains("no local checkout"),
+        "{}",
+        message.content
+    );
+}
+
+#[test]
+fn pr_editor_target_does_not_warn_about_the_worktree_copy() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (mut app, head_sha, _) = pr_app(
+        FakeForgeBackend::serving(Some(dir.path().to_path_buf())),
+        vec![file("main.rs", vec![hunk(1, 1)])],
+    );
+    fs::write(dir.path().join("main.rs"), revision_content(&head_sha)).expect("write file");
+
+    app.queue_editor_for_focused_item();
+    assert!(app.take_pending_editor_target().is_some());
+    assert!(app.pending_editor_notice.is_none());
+    app.set_message("Opened main.rs");
+    app.show_pending_editor_notice();
+
+    assert_eq!(
+        app.message.as_ref().expect("message").message_type,
+        MessageType::Info
+    );
+}
+
+/// No checkout can hold a file the PR deletes, so there is nothing to fix.
+#[test]
+fn pr_editor_target_does_not_warn_about_a_deleted_file() {
+    let mut deleted = file("gone.rs", vec![hunk(1, 1)]);
+    deleted.status = FileStatus::Deleted;
+    deleted.old_path = deleted.new_path.take();
+    let (mut app, _, _) = pr_app(FakeForgeBackend::serving(None), vec![deleted]);
+
+    with_snapshot_base(|| app.queue_editor_for_focused_item());
+
+    assert!(app.take_pending_editor_target().is_some());
+    assert!(app.pending_editor_notice.is_none());
+}
+
+/// A notice queued for an editor that never opened must not surface on the
+/// next open of a worktree file.
+#[test]
+fn queueing_another_editor_drops_an_unshown_notice() {
+    let (mut app, _, _) = pr_app(
+        FakeForgeBackend::serving(None),
+        vec![file("main.rs", vec![hunk(1, 1)])],
+    );
+    with_snapshot_base(|| app.queue_editor_for_focused_item());
+    assert!(app.pending_editor_notice.is_some());
+
+    app.diff_source = DiffSource::WorkingTree;
+    app.vcs_info.root_path = std::env::temp_dir();
+    app.queue_editor_for_focused_item();
+
+    assert!(app.pending_editor_notice.is_none());
+}
+
 #[test]
 fn pr_editor_target_warns_when_a_binary_file_is_not_in_the_checkout() {
     let mut binary = file("logo.png", vec![hunk(1, 1)]);

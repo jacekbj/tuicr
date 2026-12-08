@@ -385,6 +385,7 @@ impl App {
             started_at: Instant::now(),
         };
         self.pr_submit_state = Some(in_flight.clone());
+        self.clear_detailed_warning();
         self.input_mode = InputMode::Normal;
 
         let local_checkout = self

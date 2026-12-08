@@ -1,8 +1,10 @@
 use crate::editor::{EditorError, LaunchState};
-use crate::forge::local_git::read_blob;
+use crate::forge::local_git::{head_commit, path_modified, read_blob};
 use crate::forge::traits::ForgeFileLinesRequest;
 
-use super::editor_target::{materialize, short_sha, snapshot_path, snapshot_root};
+use super::editor_target::{
+    SnapshotNotice, SnapshotReason, materialize, short_sha, snapshot_path, snapshot_root,
+};
 use super::*;
 
 /// The parts of a `DiffFile` that editor-target resolution needs.
@@ -173,6 +175,7 @@ impl App {
     }
 
     fn queue_editor_for_file_idx(&mut self, file_idx: usize, line: Option<u32>) {
+        self.pending_editor_notice = None;
         let Some(file) = self.diff_files.get(file_idx) else {
             self.set_warning("No file selected");
             return;
@@ -204,7 +207,10 @@ impl App {
         // at a line number computed for other content.
         if let DiffSource::PullRequest(pr) = self.diff_source.clone() {
             match self.pr_editor_target(&pr, &reviewed_file, checkout.as_deref(), line) {
-                Ok(target) => self.pending_editor_target = Some(target),
+                Ok((target, notice)) => {
+                    self.pending_editor_target = Some(target);
+                    self.pending_editor_notice = notice;
+                }
                 Err(warning) => self.set_warning(warning),
             }
             return;
@@ -242,15 +248,17 @@ impl App {
     /// The worktree copy wins when it *is* that revision, because it is the only
     /// file the user can edit. Otherwise the reviewed content goes to a
     /// read-only snapshot, so the text and the line the cursor sits on match the
-    /// diff. `Err` carries the status-bar warning: nothing here is worth
-    /// stopping the review for.
+    /// diff. A snapshot of the PR head comes with the warning to show once
+    /// the editor is open, unless it was already shown for this head. `Err`
+    /// carries the status-bar warning: nothing here is worth stopping the
+    /// review for.
     fn pr_editor_target(
         &self,
         pr: &PullRequestDiffSource,
         file: &ReviewedFile,
         checkout: Option<&Path>,
         line: Option<u32>,
-    ) -> std::result::Result<EditorTarget, String> {
+    ) -> std::result::Result<(EditorTarget, Option<SnapshotNotice>), String> {
         let display_path = file.display_path.display().to_string();
         let Some(request) = ForgeFileLinesRequest::for_file(
             pr.key.repository.clone(),
@@ -273,11 +281,14 @@ impl App {
         // to hand over.
         if file.is_binary {
             return match worktree.filter(|path| path.exists()) {
-                Some(path) => Ok(EditorTarget {
-                    path,
-                    line,
-                    label: display_path,
-                }),
+                Some(path) => Ok((
+                    EditorTarget {
+                        path,
+                        line,
+                        label: display_path,
+                    },
+                    None,
+                )),
                 None => Err(format!(
                     "Cannot open {display_path}: binary file is not in the local checkout"
                 )),
@@ -301,11 +312,14 @@ impl App {
         if let Some(path) = worktree
             && std::fs::read_to_string(&path).is_ok_and(|on_disk| on_disk == content)
         {
-            return Ok(EditorTarget {
-                path,
-                line,
-                label: display_path,
-            });
+            return Ok((
+                EditorTarget {
+                    path,
+                    line,
+                    label: display_path,
+                },
+                None,
+            ));
         }
 
         let root = snapshot_root(&pr.key, &sha)
@@ -317,11 +331,39 @@ impl App {
         };
         materialize(&root, &path, &content)
             .map_err(|err| format!("Cannot write a {short} copy of {display_path}: {err}"))?;
-        Ok(EditorTarget {
-            path,
-            line,
-            label: format!("{display_path} @ {short} (read-only PR copy)"),
-        })
+        // A file the PR deletes exists only at the base: no checkout can hold
+        // it, so there is nothing to tell the user to do.
+        let notice =
+            (sha == pr.key.head_sha && !self.snapshot_warned_heads.contains(&sha)).then(|| {
+                let local_head = checkout.and_then(head_commit);
+                let reason = SnapshotReason::classify(checkout, local_head, &sha, || {
+                    checkout.and_then(|root| path_modified(root, &revision_path))
+                });
+                SnapshotNotice::new(&pr.key, &display_path, &path, &reason)
+            });
+        Ok((
+            EditorTarget {
+                path,
+                line,
+                label: format!("{display_path} @ {short} (read-only PR copy)"),
+            },
+            notice,
+        ))
+    }
+
+    /// Call once the queued editor has opened: shows the snapshot warning
+    /// queued with it, if any, in place of the `Opened …` message, and
+    /// remembers its head so it is not repeated. An open that fails before
+    /// this is called drops it, since queueing the next editor clears it. A
+    /// windowed editor that starts and then exits with an error still counts
+    /// as shown: telling that apart is not worth tracking per launch.
+    pub fn show_pending_editor_notice(&mut self) {
+        let Some(notice) = self.pending_editor_notice.take() else {
+            return;
+        };
+        if self.snapshot_warned_heads.insert(notice.head_sha) {
+            self.set_sticky_warning_with_details(notice.summary, notice.details);
+        }
     }
 
     pub fn toggle_reviewed(&mut self) {

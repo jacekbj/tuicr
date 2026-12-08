@@ -26,7 +26,7 @@ pub fn build_message_span(message: Option<&Message>, theme: &Theme) -> (Span<'st
             MessageType::Error => (theme.message_error_fg, theme.message_error_bg),
         };
         let detail = msg.content.replace(['\n', '\r'], " ");
-        let content = if msg.message_type == MessageType::Error {
+        let content = if msg.has_details() {
             format!(" [:messages] {detail} ")
         } else {
             format!(" {detail} ")
@@ -625,6 +625,7 @@ mod tests {
             content: "hello".to_string(),
             message_type,
             expires_at: None,
+            details: None,
         }
     }
 
@@ -952,6 +953,47 @@ mod header_snapshot_tests {
     }
 
     #[test]
+    fn should_open_warning_details_with_messages_command() {
+        let mut app = build_pr_app(pr_source(false, false));
+        app.set_sticky_warning_with_details("short warning", "the long explanation");
+        let (span, _) = super::build_message_span(app.message.as_ref(), &app.theme);
+        assert_eq!(span.content.as_ref(), " [:messages] short warning ");
+
+        app.open_message_details();
+        assert_eq!(app.input_mode, InputMode::MessageDetails);
+        let buffer = draw_app(&mut app, 60, 12);
+        let screen: String = (0..12).map(|row| row_text(&buffer, row)).collect();
+        assert!(screen.contains("the long explanation"), "{screen}");
+        assert!(!screen.contains("short warning"), "{screen}");
+    }
+
+    #[test]
+    fn should_clear_only_a_detailed_warning_when_a_spinner_starts() {
+        let mut app = build_pr_app(pr_source(false, false));
+        app.set_sticky_warning_with_details("short warning", "details");
+        app.clear_detailed_warning();
+        assert_eq!(app.message, None);
+
+        app.set_error("request failed");
+        app.clear_detailed_warning();
+        assert!(app.message.is_some());
+        app.set_sticky_warning("Unsaved changes. Press q again to quit.");
+        app.clear_detailed_warning();
+        assert!(app.message.is_some());
+    }
+
+    #[test]
+    fn should_not_offer_messages_for_a_plain_warning() {
+        let mut app = build_pr_app(pr_source(false, false));
+        app.set_warning("plain warning");
+        let (span, _) = super::build_message_span(app.message.as_ref(), &app.theme);
+        assert_eq!(span.content.as_ref(), " plain warning ");
+
+        app.open_message_details();
+        assert_eq!(app.input_mode, InputMode::Normal);
+    }
+
+    #[test]
     fn should_report_when_messages_command_has_no_current_error() {
         let mut app = build_pr_app(pr_source(false, false));
         app.input_mode = InputMode::Command;
@@ -962,7 +1004,7 @@ mod header_snapshot_tests {
         assert_eq!(app.input_mode, InputMode::Normal);
         assert_eq!(
             app.message.as_ref().map(|message| message.content.as_str()),
-            Some("No current error")
+            Some("No current error or warning details")
         );
     }
 

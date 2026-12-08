@@ -8,7 +8,7 @@ use ratatui::{
 };
 use unicode_width::UnicodeWidthStr;
 
-use crate::app::App;
+use crate::app::{App, MessageType};
 use crate::config::HelpPin;
 use crate::ui::{help_pinned, styles};
 
@@ -16,7 +16,15 @@ pub fn render_message_details(frame: &mut Frame, app: &mut App) {
     let Some(message) = app.message.as_ref() else {
         return;
     };
-    let content = message.content.clone();
+    let content = message
+        .details
+        .clone()
+        .unwrap_or_else(|| message.content.clone());
+    let fg = match message.message_type {
+        MessageType::Error => app.theme.message_error_fg,
+        MessageType::Warning => app.theme.message_warning_fg,
+        MessageType::Info => app.theme.message_info_fg,
+    };
     let theme = &app.theme;
     let area = frame.area();
 
@@ -28,11 +36,7 @@ pub fn render_message_details(frame: &mut Frame, app: &mut App) {
     let inner = block.inner(area);
 
     let paragraph = Paragraph::new(content.as_str())
-        .style(
-            Style::default()
-                .fg(theme.message_error_fg)
-                .bg(theme.panel_bg),
-        )
+        .style(Style::default().fg(fg).bg(theme.panel_bg))
         .wrap(Wrap { trim: false });
     app.help_state.total_lines = paragraph.line_count(inner.width);
     app.help_state.viewport_height = inner.height as usize;
@@ -946,7 +950,7 @@ pub(crate) fn help_lines(
                 "  :messages ",
                 Style::default().add_modifier(Modifier::BOLD),
             ),
-            Span::raw("Open full details for the current error"),
+            Span::raw("Open full details for the current error or [:messages] warning"),
         ]),
         Line::from(vec![
             Span::styled(

@@ -480,7 +480,7 @@ pub const ACTIONS: &[ActionSpec] = &[
     // Modes and screens
     spec(A::EnterCommandMode, "command-mode", Ignore, "Enter command mode"),
     spec(A::ToggleHelp, "help", Ignore, "Toggle help").cmd(&["help", "h"]),
-    spec(A::MessageDetails, "messages", Ignore, "Show full details for the current error").cmd(&["messages"]),
+    spec(A::MessageDetails, "messages", Ignore, "Show full details for the current error or [:messages] warning").cmd(&["messages"]),
     spec(A::Version, "version", Ignore, "Show the version").cmd(&["version"]),
     spec(A::CheckUpdate, "check-update", Ignore, "Check for updates").cmd(&["update"]),
     spec(A::ExitMode, "exit", Ignore, "Close or cancel"),

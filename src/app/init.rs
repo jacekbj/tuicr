@@ -559,6 +559,8 @@ impl App {
             diff_source,
             pending_editor_target: None,
             pending_editor_split: None,
+            pending_editor_notice: None,
+            snapshot_warned_heads: HashSet::new(),
             editor_override: None,
             editor_launches: Vec::new(),
             input_mode,

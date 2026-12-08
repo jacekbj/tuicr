@@ -276,6 +276,19 @@ match the diff. The status bar names which one you got, e.g.
 `Opened src/main.rs @ 1a2b3c4 (read-only PR copy)`. Binary files are only opened
 from the checkout, never copied.
 
+A copy lives outside the repository, so the editor's language server finds no
+project around it: imports do not resolve and go to definition does not work. The
+first time a PR head's copy opens, a warning says so with the reason, e.g.
+`Read-only PR copy, no code navigation: checkout 9f8e7d6, PR head 1a2b3c4` (or: the
+file has local changes, it differs from the PR head without any change git sees,
+such as line endings or Git LFS, or there is no checkout). It stays until the next
+message, or until a PR reload, range load or submit starts. `:messages` shows the
+full explanation and how to get the real file: check out the PR head
+(`gh pr checkout <N>`, `glab mr checkout <N>`, `tea pr checkout <N>`, or the commit),
+run `tuicr pr` from a worktree there, or stash the local changes. Later opens for
+the same head show only the message above. A file the PR deletes gets no warning,
+since no checkout of the PR head holds it.
+
 ## Visual mode
 
 | Key | Action |
@@ -392,7 +405,7 @@ In command mode,
 | `:clear` | Clear all comments and reviewed marks |
 | `:clearc` | Clear comments without clearing reviewed marks |
 | `:help` (`:h`) | Open the help screen |
-| `:messages` | Open full details for the current error |
+| `:messages` | Open full details for the current error, or for a warning marked `[:messages]` |
 | `:version` | Show tuicr version |
 | `:update` | Check for updates |
 | `:q` (`:quit`) | Quit (warns on unsaved comments; discards review-only state unless the saved session holds comments, e.g. added by `tuicr review add`) |

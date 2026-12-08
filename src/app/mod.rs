@@ -597,7 +597,8 @@ pub enum InputMode {
     Command,
     Search,
     Help,
-    /// Scrollable full-screen view for the complete current error message.
+    /// Scrollable full-screen view of the current error, or of a warning's
+    /// details (`Message::details`).
     MessageDetails,
     /// View of the active review's pending local-draft comments.
     Summary,
@@ -1159,6 +1160,17 @@ pub struct Message {
     pub message_type: MessageType,
     /// When this message should be auto-cleared. `None` means sticky.
     pub expires_at: Option<Instant>,
+    /// Longer text `:messages` shows in place of `content`, for a warning
+    /// whose explanation does not fit the one-row status bar.
+    pub details: Option<String>,
+}
+
+impl Message {
+    /// Whether `:messages` has something to show for this message: an
+    /// error's full text, or a warning's details.
+    pub fn has_details(&self) -> bool {
+        self.message_type == MessageType::Error || self.details.is_some()
+    }
 }
 
 const MESSAGE_TTL_INFO: Duration = Duration::from_secs(3);
@@ -1274,6 +1286,12 @@ pub struct App {
     /// Pane the queued editor opens in, beside tuicr's; `None` hands it
     /// tuicr's own terminal. Set with `pending_editor_target`.
     pub pending_editor_split: Option<PaneSplit>,
+    /// Warning to show once the queued editor has opened: it got a read-only
+    /// snapshot instead of the checkout's file. Set with
+    /// `pending_editor_target`.
+    pub(in crate::app) pending_editor_notice: Option<editor_target::SnapshotNotice>,
+    /// PR heads whose snapshot warning was shown this session.
+    pub(crate) snapshot_warned_heads: HashSet<String>,
     pub editor_override: Option<String>,
     /// Windowed editors that have not exited yet; polled by
     /// `poll_editor_launches`.

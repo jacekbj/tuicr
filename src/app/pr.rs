@@ -426,6 +426,7 @@ impl App {
         };
         // A fresh toggle supersedes any in-flight fetch.
         self.pr_range_reload_state = Some(request.clone());
+        self.clear_detailed_warning();
 
         let local_checkout = self
             .forge_backend
@@ -592,6 +593,7 @@ impl App {
             restore_overview_cursor,
         };
         self.pr_reload_state = Some(request.clone());
+        self.clear_detailed_warning();
 
         let local_checkout = self
             .forge_backend
