@@ -328,6 +328,9 @@ pub(super) fn render_diff_view(frame: &mut Frame, app: &mut App, area: Rect) {
         return;
     }
     app.color_visible_hunks(frame.area().height as usize);
+    // The second pass draws over the first without a Clear; a cell that held
+    // a link on the first pass would keep its marker.
+    crate::ui::hyperlink::clear_markers(frame.buffer_mut(), area);
     render_diff_view_once(frame, app, area);
 }
 
@@ -1145,6 +1148,7 @@ pub(super) fn paint_comment_box_right_border(frame: &mut Frame, ctx: &DiffOverla
                     while x < right_x {
                         let cell = &mut frame.buffer_mut()[(x, y)];
                         cell.set_char('─');
+                        crate::ui::hyperlink::unlink(cell);
                         cell.set_fg(fg);
                         cell.set_bg(bg);
                         x += 1;
@@ -1159,6 +1163,7 @@ pub(super) fn paint_comment_box_right_border(frame: &mut Frame, ctx: &DiffOverla
                 };
                 let cell = &mut frame.buffer_mut()[(right_x, y)];
                 cell.set_char(glyph);
+                crate::ui::hyperlink::unlink(cell);
                 cell.set_fg(fg);
                 cell.set_bg(bg);
             }
@@ -1231,6 +1236,7 @@ pub(super) fn paint_comment_box_bar(frame: &mut Frame, ctx: &DiffOverlayPaint) {
                 };
                 let cell = &mut frame.buffer_mut()[(bar_screen_col, y)];
                 cell.set_char(glyph);
+                crate::ui::hyperlink::unlink(cell);
                 cell.set_fg(fg);
                 if let Some(bg) = style.bg {
                     cell.set_bg(bg);
@@ -1328,6 +1334,7 @@ pub(super) fn paint_file_header_fill(frame: &mut Frame, ctx: &DiffOverlayPaint) 
             while x <= right_x {
                 let cell = &mut frame.buffer_mut()[(x, y)];
                 cell.set_char('═');
+                crate::ui::hyperlink::unlink(cell);
                 cell.set_fg(fg);
                 cell.set_bg(panel_bg);
                 x += 1;

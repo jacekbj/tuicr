@@ -614,5 +614,6 @@ Mouse support is on by default. Disable with `mouse = false` in config.
 | Click on a diff line | Position the cursor on that line |
 | Click on a commit | Toggle selection (or expand the row to load more) |
 | Drag in diff | Highlight a range; press `y` to copy the selected source lines, or paste to comment on them |
+| Cmd-click a remote comment badge (iTerm2) | Open the comment on the forge ([GITHUB.md](GITHUB.md#open-a-comment-on-github)) |
 
 For full native terminal selection across the UI, hold your terminal's bypass modifier while dragging (usually **Shift** or **Option/Alt**, depending on the terminal).

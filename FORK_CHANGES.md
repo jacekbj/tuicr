@@ -7,6 +7,28 @@ don't conflict with it.
 
 Each entry says what changed, how to use it, and where it landed.
 
+## 2026-12-08: Remote comment badges link to the comment on the forge
+
+Merged into `main` directly, without a PR.
+
+- A remote comment's badge is now an OSC 8 terminal hyperlink to the
+  comment's permalink: the thread header (`[github @alice]`), a reply
+  (`↳ @bob`), a review summary header, a PR conversation comment header
+  (`[NOTE @dave]`), and the author in `:summary`. No text is added. In
+  iTerm2 (3.5.6+), Cmd-click opens it, including under tmux 3.4+ and
+  Zellij.
+- Links come from the URL each forge reports: GitHub, Gitea, Bitbucket
+  Cloud and Gerrit. GitLab and Azure DevOps report none, so their badges
+  stay plain (a GitLab pending draft summary links to the merge request).
+  Only `http(s)://` URLs link; other bytes are percent-encoded
+  so a URL cannot inject escape sequences.
+- `src/ui/hyperlink.rs` is a shared helper for any span
+  (`hyperlink::link_style`); the markdown rendering of comment bodies can
+  reuse it for body links.
+- Docs: `docs/GITHUB.md` (terminal setup for iTerm2, tmux, Zellij),
+  `docs/KEYBINDINGS.md`, `docs/INTERNALS.md`. Tests: unit tests in
+  `src/ui/hyperlink.rs`; e2e `pr/comment_badges_link_to_forge` (new).
+
 ## 2026-12-08: Warn when the editor opens a read-only PR copy
 
 Merged into `main` directly, without a PR.

@@ -17,7 +17,7 @@ use crate::model::CommentType;
 use crate::theme::Theme;
 use crate::ui::comment_panel::{self, CommentTypePresentation};
 use crate::ui::diff_view::{HEADER_RULE, cursor_indicator, cursor_indicator_spaced};
-use crate::ui::styles;
+use crate::ui::{hyperlink, styles};
 
 /// Every rendered PR-info line is prefixed with a two-column cursor indicator
 /// (`cursor_indicator_spaced`), so the wrapped body has that much less room.
@@ -367,6 +367,10 @@ fn format_issue_comment_lines(
         width,
         comment.author.as_deref(),
     );
+    // The `[NOTE @author]` badge on the top border links to the comment.
+    if let Some(badge) = lines.first_mut().and_then(|top| top.spans.get_mut(1)) {
+        badge.style = hyperlink::maybe_link_style(badge.style, comment.url.as_deref());
+    }
     // A folded stub's marker draws dim, as under threads and summaries. It
     // is the last body row(s), before the footer; the row count is the
     // marker's own, wrapped at the same width.

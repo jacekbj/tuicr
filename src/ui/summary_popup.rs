@@ -13,8 +13,8 @@ use crate::forge::remote_comments::{RemoteCommentSide, RemoteReviewSummary, Remo
 use crate::forge::traits::PullRequestIssueComment;
 use crate::model::{Comment, LineSide};
 use crate::slug::short_sha;
-use crate::ui::styles;
 use crate::ui::text_utils::wrap_spans;
+use crate::ui::{hyperlink, styles};
 
 /// What one summary entry shows.
 enum EntryBody<'a> {
@@ -155,27 +155,27 @@ pub fn render_summary(frame: &mut Frame, app: &mut App, area: Rect) {
     let indicator_style = styles::help_indicator_style(&app.theme);
     if can_scroll_up {
         let indicator = Paragraph::new(Line::from(Span::styled("▲ more", indicator_style)));
-        frame.render_widget(
-            indicator,
-            Rect {
-                x: inner.x + inner.width.saturating_sub(8),
-                y: inner.y,
-                width: 7,
-                height: 1,
-            },
-        );
+        let rect = Rect {
+            x: inner.x + inner.width.saturating_sub(8),
+            y: inner.y,
+            width: 7,
+            height: 1,
+        };
+        // Drawn over the entries: a linked `@author` underneath would
+        // otherwise make the indicator part of its link.
+        hyperlink::clear_markers(frame.buffer_mut(), rect);
+        frame.render_widget(indicator, rect);
     }
     if can_scroll_down {
         let indicator = Paragraph::new(Line::from(Span::styled("▼ more", indicator_style)));
-        frame.render_widget(
-            indicator,
-            Rect {
-                x: inner.x + inner.width.saturating_sub(8),
-                y: inner.y + inner.height.saturating_sub(1),
-                width: 7,
-                height: 1,
-            },
-        );
+        let rect = Rect {
+            x: inner.x + inner.width.saturating_sub(8),
+            y: inner.y + inner.height.saturating_sub(1),
+            width: 7,
+            height: 1,
+        };
+        hyperlink::clear_markers(frame.buffer_mut(), rect);
+        frame.render_widget(indicator, rect);
     }
 }
 
@@ -501,8 +501,9 @@ fn summary_lines(
                 .add_modifier(Modifier::BOLD)
         };
         header.push(Span::styled(entry.location.clone(), location_style));
-        for meta in entry_meta(app, &entry.body) {
-            header.push(Span::styled(format!(" · {meta}"), dim));
+        for (meta, url) in entry_meta(app, &entry.body) {
+            header.push(Span::styled(" · ", dim));
+            header.push(Span::styled(meta, hyperlink::maybe_link_style(dim, url)));
         }
         if entry.hidden {
             header.push(Span::styled(" · hidden", dim));
@@ -533,7 +534,13 @@ fn summary_lines(
                     let tag = if comment_hidden { " · hidden" } else { "" };
                     if reply_idx > 0 {
                         lines.push(SummaryRenderedLine::for_comment(
-                            Line::from(vec![Span::styled(format!("  ↳ @{author}{tag}"), dim)]),
+                            Line::from(vec![
+                                Span::styled(
+                                    format!("  ↳ @{author}"),
+                                    hyperlink::link_style(dim, &comment.url),
+                                ),
+                                Span::styled(tag, dim),
+                            ]),
                             idx,
                         ));
                     } else if comment_hidden {
@@ -570,54 +577,56 @@ fn summary_lines(
 }
 
 /// The ` · `-separated details after an entry's location: who wrote it and
-/// what state it is in.
-fn entry_meta(app: &App, body: &EntryBody<'_>) -> Vec<String> {
+/// what state it is in. A remote author links to the comment on the forge.
+fn entry_meta<'a>(app: &App, body: &EntryBody<'a>) -> Vec<(String, Option<&'a str>)> {
     let mut meta = Vec::new();
     match body {
         EntryBody::Local(comment) => {
             if comment.author != app.username {
-                meta.push(format!("@{}", comment.author));
+                meta.push((format!("@{}", comment.author), None));
             }
             if let Some(commit_id) = comment.commit_id.as_deref() {
-                meta.push(format!("commit {}", short_sha(commit_id)));
+                meta.push((format!("commit {}", short_sha(commit_id)), None));
             }
             if comment.is_locked() {
-                meta.push("submitted".to_string());
+                meta.push(("submitted".to_string(), None));
             }
         }
         EntryBody::Thread(thread) => {
             // The author the diff shows on the box: the first comment not by
             // a hidden author, else the root.
             let shown = app.remote_display.first_drawn(thread).or(thread.root());
-            if let Some(author) = shown.and_then(|comment| comment.author.as_deref()) {
-                meta.push(format!("@{author}"));
+            if let Some(comment) = shown
+                && let Some(author) = comment.author.as_deref()
+            {
+                meta.push((format!("@{author}"), Some(comment.url.as_str())));
             }
             if thread.is_resolved {
-                meta.push("resolved".to_string());
+                meta.push(("resolved".to_string(), None));
             }
             if thread.is_outdated {
-                meta.push("outdated".to_string());
+                meta.push(("outdated".to_string(), None));
             }
             if thread.comments.iter().any(|comment| comment.is_draft) {
-                meta.push("draft".to_string());
+                meta.push(("draft".to_string(), None));
             }
             match thread.comments.len().saturating_sub(1) {
                 0 => {}
-                1 => meta.push("1 reply".to_string()),
-                n => meta.push(format!("{n} replies")),
+                1 => meta.push(("1 reply".to_string(), None)),
+                n => meta.push((format!("{n} replies"), None)),
             }
         }
         EntryBody::ReviewSummary(summary) => {
             if let Some(author) = summary.author.as_deref() {
-                meta.push(format!("@{author}"));
+                meta.push((format!("@{author}"), Some(summary.url.as_str())));
             }
             if let Some(state) = summary.state.badge_label() {
-                meta.push(state.to_string());
+                meta.push((state.to_string(), None));
             }
         }
         EntryBody::Conversation(comment) => {
             if let Some(author) = comment.author.as_deref() {
-                meta.push(format!("@{author}"));
+                meta.push((format!("@{author}"), comment.url.as_deref()));
             }
         }
     }

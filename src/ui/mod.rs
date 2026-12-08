@@ -9,6 +9,7 @@ pub mod file_list;
 pub mod file_picker;
 pub mod help_pinned;
 pub mod help_popup;
+pub mod hyperlink;
 pub mod inline_commit_selector;
 pub mod pr_info_panel;
 pub mod row_height;
@@ -21,3 +22,11 @@ pub mod text_utils;
 pub mod theme_picker;
 
 pub use app_layout::render;
+
+/// Renders a frame for the terminal: [`render`], then the OSC 8 links its
+/// spans asked for (see [`hyperlink`]). Tests call [`render`] and see plain
+/// cell symbols.
+pub fn draw(frame: &mut ratatui::Frame, app: &mut crate::app::App) {
+    render(frame, app);
+    hyperlink::paint(frame.buffer_mut());
+}

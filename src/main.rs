@@ -552,7 +552,7 @@ fn main() -> anyhow::Result<()> {
                 terminal.repaint_from_scratch()?;
             }
             terminal.draw(|frame| {
-                ui::render(frame, &mut app);
+                ui::draw(frame, &mut app);
             })?;
             // Minimal mode's first-file landing and `--line` both need the
             // viewport measured by the render above. When either moves the
@@ -562,7 +562,7 @@ fn main() -> anyhow::Result<()> {
             let landed = app.apply_pending_minimal_ui_start();
             if app.apply_pending_start_line() || landed {
                 terminal.draw(|frame| {
-                    ui::render(frame, &mut app);
+                    ui::draw(frame, &mut app);
                 })?;
             }
             execute!(terminal.backend_mut(), EndSynchronizedUpdate)?;

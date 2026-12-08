@@ -83,6 +83,26 @@ collapsed says how many of its threads are new (`· 2 comments (1 new)`).
 Forges that report comment ids (GitHub, GitLab and others) get the tags; a comment without an
 id or URL is never tagged.
 
+### Open a comment on GitHub
+
+A remote comment's badge is a terminal hyperlink (OSC 8) to the comment on the forge: the thread
+header (`[github @alice]`), a reply (`↳ @bob`), a review summary header, a PR conversation
+comment header (`[NOTE @dave]`), and the author in `:summary`. Nothing extra is drawn; terminals
+that support OSC 8 underline the badge (iTerm2 draws a dashed underline by default).
+
+- **iTerm2:** Cmd-click the badge (Cmd-hover underlines it first). tuicr captures the mouse, but
+  iTerm2 3.5.6 and later keep a Cmd-click on a link from reaching it. Option-click is not needed.
+- **tmux:** needs 3.4 or later. iTerm2 is detected automatically; for other terminals add
+  `set -as terminal-features ',xterm-256color:hyperlinks'` (or `',*:hyperlinks'`) to
+  `~/.tmux.conf` and reattach. `tmux display -p '#{client_termfeatures}'` lists `hyperlinks` when
+  it works. `set -g mouse on` does not get in the way.
+- **Zellij:** works by default; do not set `osc8_hyperlinks false`. In terminals other than iTerm2,
+  hold Shift with the terminal's link modifier (Cmd-Shift-click in Ghostty), since Zellij's mouse
+  mode takes plain clicks.
+- Other forges: Gitea, Bitbucket Cloud and Gerrit comments link the same way. GitLab and Azure
+  DevOps do not report a comment URL yet, so their badges are plain text, except a GitLab pending
+  draft summary, which links to the merge request.
+
 ### Bot comments: collapse or hide
 
 Review bots post long comments. The `comment_authors` table in the config

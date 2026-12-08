@@ -13,7 +13,7 @@ use crate::forge::remote_comments::{DisplayBody, RemoteCommentDisplay};
 use crate::forge::traits::ForgeKind;
 use crate::model::LineRange;
 use crate::theme::Theme;
-use crate::ui::styles;
+use crate::ui::{hyperlink, styles};
 use crate::vcs::{TAB_WIDTH, tabify};
 
 /// Content prefix used on every comment-body line. 4 pad chars + `│` + 2 spaces.
@@ -444,7 +444,7 @@ pub fn format_remote_thread_lines(
             badge_text.push_str("] ");
             result.push(Line::from(vec![
                 Span::styled("    ├── ".to_string(), border_style),
-                Span::styled(badge_text, badge_style),
+                Span::styled(badge_text, hyperlink::link_style(badge_style, &comment.url)),
                 Span::styled(line_info.clone(), styles::dim_style(theme)),
                 Span::styled("─".repeat(20), border_style),
             ]));
@@ -457,7 +457,7 @@ pub fn format_remote_thread_lines(
                         draft_suffix(comment),
                         new_suffix(is_new(comment))
                     ),
-                    reply_badge_style,
+                    hyperlink::link_style(reply_badge_style, &comment.url),
                 ),
                 Span::styled("─".repeat(28), border_style),
             ]));
@@ -547,7 +547,7 @@ pub fn format_remote_review_summary_lines(
     let mut result = Vec::new();
     result.push(Line::from(vec![
         Span::styled("    ╭── ".to_string(), border_style),
-        Span::styled(badge_text, badge_style),
+        Span::styled(badge_text, hyperlink::link_style(badge_style, &summary.url)),
         Span::styled("─".repeat(28), border_style),
     ]));
 

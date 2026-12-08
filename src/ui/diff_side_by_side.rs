@@ -308,7 +308,9 @@ fn paint_sbs_active_side_caret(
     let style = styles::current_line_indicator_style(&app.theme);
 
     // Blank the far-left caret slot.
-    frame.buffer_mut()[(inner.x, y)].set_char(' ');
+    let slot = &mut frame.buffer_mut()[(inner.x, y)];
+    slot.set_char(' ');
+    crate::ui::hyperlink::unlink(slot);
 
     // Caret goes in the divider's trailing space: after the left gutter
     // (`sbs_left_gutter`) and the left content column, `" │ "` occupies three
@@ -317,6 +319,7 @@ fn paint_sbs_active_side_caret(
     if caret_x < inner.x + inner.width {
         let cell = &mut frame.buffer_mut()[(caret_x, y)];
         cell.set_char('▶');
+        crate::ui::hyperlink::unlink(cell);
         if let Some(fg) = style.fg {
             cell.set_fg(fg);
         }
