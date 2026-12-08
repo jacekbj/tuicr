@@ -7,6 +7,15 @@ don't conflict with it.
 
 Each entry says what changed, how to use it, and where it landed.
 
+## 2026-12-07: Merged upstream (keymap refactor)
+
+- Upstream now resolves every key through one table, `DEFAULT_BINDINGS` in
+  `src/input/keymap.rs`. The fork's keys live there too, with the same keys
+  and behaviour as before: `[` / `]` (hunks still to review), `s` (seen
+  mark), `za` / `zo` / `zc` / `zR` / `zr` / `zM` / `zm` (bot comment folds)
+  and `<leader>v` / `<leader>x` (Zellij split panes) in the review panes,
+  and `a` (scope) and `s` (seen) in the `:summary` view.
+
 ## 2026-12-07: Open a reviewed file from the tree without un-reviewing it
 
 Merged into `main` directly, without a PR.

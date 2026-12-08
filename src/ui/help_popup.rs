@@ -733,6 +733,13 @@ pub(crate) fn help_lines(
             ),
             Span::raw("Enter visual mode for range comments"),
         ]),
+        Line::from(vec![
+            Span::styled(
+                "  paste     ",
+                Style::default().add_modifier(Modifier::BOLD),
+            ),
+            Span::raw("Comment on cursor line/selection with the pasted text"),
+        ]),
         Line::from(""),
         Line::from(Span::styled(
             "Visual Mode",
