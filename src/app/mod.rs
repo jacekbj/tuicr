@@ -43,7 +43,7 @@ pub const GAP_EXPAND_BATCH: usize = 20;
 /// the Gitea backend (via `tea`), the Bitbucket Cloud backend (via `bkt`),
 /// the Azure DevOps backend (via `az`), or the Gerrit backend (REST, no CLI)
 /// based on `repo.kind`.
-fn create_forge_backend(
+pub(crate) fn create_forge_backend(
     repo: &ForgeRepository,
     local_checkout: Option<PathBuf>,
     show_pr_checks: bool,

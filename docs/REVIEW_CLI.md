@@ -30,6 +30,7 @@ tuicr review list --repo slatedb/slatedb              # all sessions for a forge
 tuicr review list --all                               # every session across all repos
 tuicr review comments --session agavra/tuicr@main/worktree
 tuicr review comments --session gh:slatedb/slatedb/pr/1745
+tuicr review open 1745 --repo .                       # create a PR's session without the TUI
 ```
 
 All `tuicr review` commands emit JSON by default. Timestamps are RFC3339 strings
@@ -89,6 +90,69 @@ selector.
 
 `--repo` for `add` / `comments` is only consulted when resolving a *local*
 slug; PR slugs and JSON paths ignore it.
+
+## Open a PR session without the TUI
+
+`review add` writes only to a session that exists, and a PR session normally
+exists only after the PR has been opened in the TUI. `tuicr review open` creates
+it without the TUI, so an agent can comment on a PR before the user opens it:
+
+```bash
+tuicr review open 42 --repo /path/to/checkout
+tuicr review add --session <path> --target-file src/main.rs --line 10 \
+  --username "Claude" "This branch never closes the file."
+```
+
+It fetches the PR as `tuicr pr 42` run in that checkout would, through the
+same forge CLI and its login (`gh auth login` and so on), and prints one object:
+
+```json
+{
+  "slug": "gh:owner/repo/pr/42",
+  "path": "/Users/alice/Library/Application Support/tuicr/reviews/sessions/1c9e0f6a2b7d4e85.json",
+  "head_sha": "4e1f0c2d9b8a7f6e5d4c3b2a1908f7e6d5c4b3a2",
+  "created": true,
+  "carried": false,
+  "files": ["README.md", "src/main.rs"]
+}
+```
+
+- `created` is `false` when a session at the PR's current head already exists,
+  made by the TUI or an earlier `open`. That session is reported as it is and
+  not rewritten, so `open` is safe to run before every batch of comments.
+- A new session starts the way `tuicr pr` would start it. The
+  `pr_comments_visibility` config applies, and when the PR was reviewed at an
+  older head, that review is carried over (`carried` is `true`): reviewed marks
+  of files the new commits left unchanged, unsubmitted comments, and the
+  description's reviewed mark. A line comment on a file the new commits changed
+  becomes a file comment that starts with `(was on line N)` (or `old line N`,
+  `lines A-B`), because its line may now hold other code. A comment on a file
+  the new commits took out of the PR or renamed becomes a review comment that
+  starts with `(was on <path>)` or `(was on <path> line N)`. Comments already
+  submitted to the forge stay with the older head. The older head's session
+  stays on disk.
+- A TUI still open at the older head adds the comments written there after
+  `open` ran to the new head's session when it reloads at the new head. The
+  new head's session keeps its own reviewed marks, and a comment `open` carried
+  that was then deleted from it stays deleted.
+- `files` lists the paths `review add --target-file` accepts.
+- Checks and PR conversation comments are not fetched; only the TUI shows them.
+
+`TARGET` is anything `tuicr pr` accepts (`42`, `owner/repo#42`, a PR URL) or a
+PR slug such as `gh:owner/repo/pr/42`. `--repo` is a checkout path (default
+`.`), not the `OWNER/REPO` selector the other subcommands take. A bare number is
+looked up on the checkout's `origin` repository (for a GitHub fork, its
+upstream), and the checkout's `.tuicrignore` applies when it is a checkout of
+the PR's repository.
+
+Prefer a bare number with `--repo` set to the checkout the user runs `tuicr pr`
+in. The session is keyed by the repository as the target spells it, so a URL or
+slug whose owner or name differs in case, or that names a fork instead of its
+upstream, creates a session that the user's `tuicr pr 42` never opens.
+
+Pass the printed `path` to `--session` rather than the slug. A PR slug resolves
+to the head its PR was last saved at, so a TUI still open at an older head of
+the PR points the slug back at that head whenever it saves.
 
 ## Add Comments
 
@@ -259,6 +323,9 @@ PR slug:
   }
 ]
 ```
+
+`open` returns one object, described in
+[Open a PR session without the TUI](#open-a-pr-session-without-the-tui).
 
 `add` returns the new comment as a single object with the same fields as one
 `comments` entry (not an array).

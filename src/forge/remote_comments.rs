@@ -175,6 +175,17 @@ pub enum PrCommentsVisibility {
 }
 
 impl PrCommentsVisibility {
+    /// The visibility the `pr_comments_visibility` config value asks a new
+    /// PR session to start with. `None` (unset or `unresolved`) keeps the
+    /// session default.
+    pub fn from_config(value: Option<&str>) -> Option<Self> {
+        match value {
+            Some("all") => Some(PrCommentsVisibility::All),
+            Some("hide") => Some(PrCommentsVisibility::Hide),
+            _ => None,
+        }
+    }
+
     /// Decide whether a thread should appear under this visibility setting.
     /// Returns:
     /// - `Some(false)` — render with normal styling
@@ -1064,6 +1075,20 @@ mod tests {
                 ..Default::default()
             }],
         }
+    }
+
+    #[test]
+    fn should_map_configured_visibility_values() {
+        assert_eq!(
+            PrCommentsVisibility::from_config(Some("all")),
+            Some(PrCommentsVisibility::All)
+        );
+        assert_eq!(
+            PrCommentsVisibility::from_config(Some("hide")),
+            Some(PrCommentsVisibility::Hide)
+        );
+        assert_eq!(PrCommentsVisibility::from_config(Some("unresolved")), None);
+        assert_eq!(PrCommentsVisibility::from_config(None), None);
     }
 
     #[test]

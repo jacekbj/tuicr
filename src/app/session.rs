@@ -838,7 +838,11 @@ impl App {
         }))
     }
 
-    pub(in crate::app) fn opened_pr_with_persisted_session(
+    /// The session an opened PR starts with: the persisted one at this head,
+    /// else the older head's review carried forward, else the fresh session.
+    /// Shared by `tuicr pr` and `tuicr review open`, so both land on the same
+    /// session file.
+    pub(crate) fn opened_pr_with_persisted_session(
         opened: crate::forge::pr_open::OpenedPullRequest,
     ) -> Result<crate::forge::pr_open::OpenedPullRequest> {
         if let Some(session) = Self::load_pr_session_for_opened(&opened)? {
@@ -870,7 +874,12 @@ impl App {
         let mut fresh_session = opened.session.clone();
         self.seed_configured_visibility(&mut fresh_session);
         let session = match Self::load_pr_session_for_opened(&opened)? {
-            Some(session) => session,
+            Some(existing) => Self::existing_head_session_with_later_drafts(
+                existing,
+                &previous_session,
+                fresh_session,
+                &opened,
+            )?,
             None => Self::reviewed_state_carried_forward(
                 &previous_session,
                 fresh_session,
@@ -879,6 +888,62 @@ impl App {
             ),
         };
         Ok(crate::forge::pr_open::OpenedPullRequest { session, ..opened })
+    }
+
+    /// The new head already has a session: `tuicr review open`, or another
+    /// tuicr, made it from the older head's review as it was then. Comments
+    /// written at the older head since are added to it, carried as a new
+    /// session would carry them, so the move does not lose them.
+    ///
+    /// The session's own state wins otherwise: an older comment it lacks was
+    /// deleted there and stays deleted, a comment it holds keeps its text, and
+    /// its reviewed marks are left as they are.
+    fn existing_head_session_with_later_drafts(
+        mut existing: ReviewSession,
+        previous: &ReviewSession,
+        fresh: ReviewSession,
+        opened: &crate::forge::pr_open::OpenedPullRequest,
+    ) -> Result<ReviewSession> {
+        let carried = Self::reviewed_state_carried_forward(
+            previous,
+            fresh,
+            &opened.diff_files,
+            &opened.commits,
+        );
+        let since = existing.created_at;
+        if Self::add_comments_written_since(&mut existing, &carried, since) == 0 {
+            return Ok(existing);
+        }
+        // Write the additions now: the file on disk becomes the merge base of
+        // the next save, and nothing would save an addition it lacks.
+        crate::persistence::storage::save_session_by_identity(&existing, None, |on_disk| {
+            let mut merged = on_disk.unwrap_or_else(|| existing.clone());
+            Self::add_comments_written_since(&mut merged, &carried, since);
+            merged.updated_at = Utc::now();
+            Ok((merged, ()))
+        })?;
+        Ok(existing)
+    }
+
+    /// Add to `session` the comments of `source` created at or after `since`
+    /// that it does not hold. Returns how many were added.
+    fn add_comments_written_since(
+        session: &mut ReviewSession,
+        source: &ReviewSession,
+        since: chrono::DateTime<Utc>,
+    ) -> usize {
+        let held = Self::collect_stored_comments(session);
+        let mut added: Vec<_> = Self::collect_stored_comments(source)
+            .into_iter()
+            .filter(|(id, stored)| stored.comment.created_at >= since && !held.contains_key(id))
+            .map(|(_, stored)| stored)
+            .collect();
+        added.sort_by_key(|stored| stored.comment.created_at);
+        let count = added.len();
+        for stored in added {
+            Self::upsert_stored_comment(session, stored);
+        }
+        count
     }
 
     pub(in crate::app) fn reviewed_state_carried_forward(
@@ -911,12 +976,15 @@ impl App {
                 files.insert(path, carried);
             }
         }
-        let review_comments = previous
+        let mut review_comments: Vec<_> = previous
             .review_comments
             .iter()
             .filter(|comment| !comment.is_locked())
             .cloned()
             .collect();
+        review_comments.extend(Self::drafts_of_vanished_files_carried_forward(
+            previous, &files,
+        ));
 
         // The description and the remote comments are PR metadata, not part
         // of the head's diff, so their reviewed and seen marks carry over to
@@ -962,7 +1030,7 @@ impl App {
                 Self::line_draft_comments_carried_forward(previous_review),
             )
         } else {
-            (review.file_comments, review.line_comments)
+            Self::drafts_of_changed_file_carried_forward(review.file_comments, previous_review)
         };
 
         // Reviewed diffs name diff content, so every one carries over: an
@@ -984,6 +1052,98 @@ impl App {
                 ..review
             },
         )
+    }
+
+    /// A changed file's draft comments survive a head move as file comments.
+    /// Their old line numbers may point at other code in the new diff, so a
+    /// line comment loses its anchor and names the line it was on instead.
+    fn drafts_of_changed_file_carried_forward(
+        mut file_comments: Vec<Comment>,
+        previous_review: &FileReview,
+    ) -> (Vec<Comment>, HashMap<u32, Vec<Comment>>) {
+        file_comments.extend(
+            previous_review
+                .file_comments
+                .iter()
+                .filter(|comment| !comment.is_locked())
+                .cloned(),
+        );
+        file_comments.extend(
+            Self::line_drafts_in_line_order(previous_review)
+                .into_iter()
+                .map(|(line, comment)| Self::unanchored_line_draft(None, line, comment.clone())),
+        );
+        (file_comments, HashMap::new())
+    }
+
+    /// Draft comments on a file the new head no longer has (the new commits
+    /// reverted it out of the PR or renamed it, or dropped the commit whose
+    /// message it is) survive as review comments naming where they were.
+    fn drafts_of_vanished_files_carried_forward(
+        previous: &ReviewSession,
+        files: &HashMap<PathBuf, FileReview>,
+    ) -> Vec<Comment> {
+        let mut vanished: Vec<_> = previous
+            .files
+            .iter()
+            .filter(|(path, _)| !files.contains_key(*path))
+            .collect();
+        vanished.sort_by_key(|(path, _)| *path);
+        let mut drafts = Vec::new();
+        for (path, review) in vanished {
+            for comment in review.file_comments.iter().filter(|c| !c.is_locked()) {
+                let mut comment = comment.clone();
+                comment.content = format!("(was on {}) {}", path.display(), comment.content);
+                drafts.push(comment);
+            }
+            for (line, comment) in Self::line_drafts_in_line_order(review) {
+                drafts.push(Self::unanchored_line_draft(
+                    Some(path),
+                    line,
+                    comment.clone(),
+                ));
+            }
+        }
+        drafts
+    }
+
+    fn line_drafts_in_line_order(review: &FileReview) -> Vec<(u32, &Comment)> {
+        let mut drafts: Vec<(u32, &Comment)> = review
+            .line_comments
+            .iter()
+            .flat_map(|(line, comments)| {
+                comments
+                    .iter()
+                    .filter(|comment| !comment.is_locked())
+                    .map(move |comment| (*line, comment))
+            })
+            .collect();
+        drafts.sort_by_key(|(line, comment)| (*line, comment.created_at));
+        drafts
+    }
+
+    /// A line draft without its anchor, its text prefixed with where it was:
+    /// `(was on line 3)`, `(was on old lines 2-4)`, or with `path` given,
+    /// `(was on src/old.rs line 3)`.
+    fn unanchored_line_draft(path: Option<&Path>, line: u32, mut comment: Comment) -> Comment {
+        let side = match comment.side {
+            Some(LineSide::Old) => "old ",
+            _ => "",
+        };
+        let lines = match comment.line_range {
+            Some(range) if range.start != range.end => {
+                format!("{side}lines {}-{}", range.start, range.end)
+            }
+            _ => format!("{side}line {line}"),
+        };
+        let location = match path {
+            Some(path) => format!("{} {lines}", path.display()),
+            None => lines,
+        };
+        comment.content = format!("(was on {location}) {}", comment.content);
+        comment.side = None;
+        comment.line_range = None;
+        comment
     }
 
     fn line_draft_comments_carried_forward(

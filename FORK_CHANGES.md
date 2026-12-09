@@ -7,6 +7,66 @@ don't conflict with it.
 
 Each entry says what changed, how to use it, and where it landed.
 
+## 2026-12-08: `tuicr review open` creates a PR session without the TUI
+
+Merged into `main` directly, without a PR.
+
+- `tuicr review add --session gh:o/r/pr/N` failed with `no PR session found`
+  until someone had opened the PR in the TUI, so an agent could not leave
+  comments on a PR the user had not opened yet. `tuicr review open <TARGET>
+  [--repo <checkout>]` now fetches the PR and creates its session at the
+  current head, or reports the one that exists without rewriting it. It
+  prints `{slug, path, head_sha, created, carried, files}`; `files` are the
+  paths `review add --target-file` accepts.
+- The session is the one `tuicr pr` opens: the same target parsing
+  (`forge::pr_open::parse_pr_target`, now shared with `tuicr pr`), the same
+  repository resolution (a bare number goes to the checkout's `origin`, or a
+  GitHub fork's upstream), `.tuicrignore` from the checkout, the configured
+  `pr_comments_visibility`, and the same restore
+  (`App::opened_pr_with_persisted_session`), so after new commits the review
+  of the older head carries over (`carried: true`). Checks and conversation
+  comments are not fetched.
+- `TARGET` is a number, `owner/repo#N`, a PR URL, or a PR slug
+  (`gh:owner/repo/pr/N[@host]`). `--repo` takes a checkout path only, unlike
+  the `OWNER/REPO` selector of the other subcommands. Prefer a bare number
+  with `--repo`: a URL or slug with a different owner spelling, or naming a
+  fork, keys a session the user's `tuicr pr N` does not open.
+- Not fixed: a TUI still open at an older head points the PR slug back at
+  that head when it saves, so agents should pass the printed `path` to
+  `--session`.
+- Docs: `docs/REVIEW_CLI.md` (new section), `docs/CLI.md`, `README.md`,
+  `docs/FORGES.md`, `docs/INTERNALS.md`, `skills/tuicr/SKILL.md`. Tests: unit
+  tests in `src/review_cli.rs`, `src/cli.rs`, `src/forge/remote_comments.rs`;
+  e2e `cli/review_open_pr_without_tui`,
+  `cli/review_open_pr_carries_older_head`, `cli/review_open_pr_forge_error`
+  (new; the fake `gh` gained `E2E_PR_MISSING`).
+
+## 2026-12-08: Draft comments on a changed or removed file survive a PR head move
+
+Merged into `main` directly, without a PR.
+
+- When a PR got new commits, the new head's session kept the drafts of files
+  the commits left unchanged, but dropped every unsubmitted comment on a file
+  they changed. Those drafts now carry over as file comments: a line comment
+  starts with `(was on line N)`, `(was on old line N)` or `(was on lines
+  A-B)`, since its old line may hold other code in the new diff. File
+  comments carry over as they are. Comments already submitted to the forge
+  still stay with the old head.
+- Drafts on a file the new head no longer has (the commits took it out of the
+  PR or renamed it, or dropped the commit whose message it is) were dropped
+  too. They now carry over as review comments that start with
+  `(was on <path>)` or `(was on <path> line N)`.
+- Applies to every way a new head is reached: `:e` in the TUI, reopening the
+  PR, and `tuicr review open`.
+- A TUI still open at the older head while `tuicr review open` created the new
+  head's session loaded that session as it was when it reloaded at the new
+  head, so comments written at the older head after `open` ran were lost. The
+  TUI now adds them and saves the session. Only comments created after the
+  new head's session are added, so one deleted there stays deleted; its
+  reviewed marks are left as they are.
+- Docs: `docs/GITHUB.md`, `docs/FORGES.md`, `docs/REVIEW_CLI.md`. Tests:
+  unit tests in `src/app/tests/target_selector_tests.rs`.
+
 ## 2026-12-08: Remote comment badges link to the comment on the forge
 
 Merged into `main` directly, without a PR.

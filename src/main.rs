@@ -250,15 +250,12 @@ fn main() -> anyhow::Result<()> {
         Some("oldest") => app::CommitSelectionStart::Oldest,
         _ => app::CommitSelectionStart::All,
     };
-    let pr_comments_visibility = match config_outcome
-        .config
-        .as_ref()
-        .and_then(|cfg| cfg.pr_comments_visibility.as_deref())
-    {
-        Some("all") => Some(tuicr::forge::remote_comments::PrCommentsVisibility::All),
-        Some("hide") => Some(tuicr::forge::remote_comments::PrCommentsVisibility::Hide),
-        _ => None,
-    };
+    let pr_comments_visibility = tuicr::forge::remote_comments::PrCommentsVisibility::from_config(
+        config_outcome
+            .config
+            .as_ref()
+            .and_then(|cfg| cfg.pr_comments_visibility.as_deref()),
+    );
 
     let mut app = match profile::time("startup.app_init", || {
         App::new_with_revision_drafts(

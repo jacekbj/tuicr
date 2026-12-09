@@ -97,8 +97,8 @@ comments, and `comment_types` adds `**[ISSUE]**`-style tags ([docs/CONFIG.md](do
 
 - **Agent-launched panes.** The [tuicr skill](skills/tuicr/SKILL.md) lets your agent open tuicr in
   a cmux, Rex, tmux, Zellij or Herdr split pane, then read your comments when you are done.
-- **Scripting saved reviews.** `tuicr review` lists, reads, adds and deletes comments without
-  opening the TUI, for example
+- **Scripting saved reviews.** `tuicr review` lists, reads, adds and deletes comments, and creates
+  a PR's session, without opening the TUI, for example
   `tuicr review add --session <slug> --target-file src/main.rs --line 42 "Handle the empty case"`.
   See [docs/REVIEW_CLI.md](docs/REVIEW_CLI.md). Rust tools can use the
   [library API](docs/LIBRARY.md).

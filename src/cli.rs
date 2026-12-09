@@ -227,6 +227,24 @@ pub enum ReviewCommand {
         all: bool,
     },
 
+    /// Create the persisted session of a pull request without opening the
+    /// TUI, or report the one that exists, and print its path.
+    Open {
+        /// PR target: <number>, <owner/repo#N>, a PR URL, or a PR slug like
+        /// `gh:owner/repo/pr/N`. Prefer a bare number with --repo: the
+        /// session is keyed by the repository spelled the way `tuicr pr`
+        /// resolves it, so the TUI opens the same session.
+        #[arg(value_name = "TARGET")]
+        target: String,
+
+        /// Checkout path, as the directory `tuicr pr` would run in. A bare
+        /// number is looked up on its `origin` repo (a fork's upstream for a
+        /// GitHub fork), and its `.tuicrignore` applies when it is a checkout
+        /// of the PR's repo. Takes a path only, not `OWNER/REPO`.
+        #[arg(long, value_name = "PATH", default_value = ".")]
+        repo: PathBuf,
+    },
+
     /// Add a local draft comment to a persisted session.
     Add {
         /// Session slug from `tuicr review list` (local or PR), or path to a
@@ -1413,6 +1431,45 @@ mod tests {
                 content: Some("Handle the empty case".to_string()),
             })
         );
+    }
+
+    #[test]
+    fn should_parse_review_open_command() {
+        let parsed = parse_for_test(&[
+            "tuicr",
+            "review",
+            "open",
+            "gh:octo/demo/pr/1",
+            "--repo",
+            "/tmp/checkout",
+        ])
+        .expect("parse should succeed");
+        assert_eq!(
+            parsed.review_command,
+            Some(ReviewCommand::Open {
+                target: "gh:octo/demo/pr/1".to_string(),
+                repo: PathBuf::from("/tmp/checkout"),
+            })
+        );
+    }
+
+    #[test]
+    fn should_default_review_open_repo_to_the_current_directory() {
+        let parsed =
+            parse_for_test(&["tuicr", "review", "open", "1"]).expect("parse should succeed");
+        assert_eq!(
+            parsed.review_command,
+            Some(ReviewCommand::Open {
+                target: "1".to_string(),
+                repo: PathBuf::from("."),
+            })
+        );
+    }
+
+    #[test]
+    fn should_reject_review_open_without_a_target() {
+        let err = parse_for_test(&["tuicr", "review", "open"]).expect_err("parse should fail");
+        assert_eq!(err.kind(), ErrorKind::MissingRequiredArgument);
     }
 
     #[test]

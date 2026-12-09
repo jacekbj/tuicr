@@ -61,7 +61,8 @@ If the user's intent is ambiguous, ask which workflow they want.
    - If the user provided a slug or session JSON path, use it directly.
    - For a PR review, pass the PR slug from the listing (e.g.
      `gh:owner/repo/pr/N`) to `--session`; it is self-contained and needs no
-     `--repo`.
+     `--repo`. If the PR has no session yet, create one with
+     `tuicr review open` (see "Comment On A Pull Request Without The TUI").
    - If there is no active session, start or wait for one as described below.
    - Until active-session discovery is formalized as a stable protocol, treat
      `"active": true` as a convenience signal. If slug resolution fails, ask the
@@ -285,6 +286,39 @@ comments in later reads. Remove a misplaced comment with
 `tuicr review delete --session <slug> --comment-id <id>`, then add it on a
 line the diff shows.
 
+## Comment On A Pull Request Without The TUI
+
+When the workflow allows agent comments on a PR that nobody has opened in
+tuicr yet, create its session first. Run it with the PR number and the user's
+checkout, the directory they run `tuicr pr` in:
+
+```bash
+tuicr review open <N> --repo /path/to/checkout
+```
+
+It prints JSON with `path` (the session file), `head_sha`, `created`,
+`carried` and `files`. Then:
+
+- Pass `path` to `--session`, not the slug: the slug can still resolve to an
+  older head of the PR while a TUI has that head open.
+- Comment only on paths listed in `files`.
+- Run `open` again before each later batch. It is idempotent at one head; after
+  new commits it creates the new head's session and carries the user's drafts
+  and marks over (`carried: true`), so re-read `tuicr review comments` there.
+- Avoid a PR URL or `owner/repo#N` with a different owner or name spelling, or
+  a fork instead of the upstream: the session would be keyed differently and
+  the user's `tuicr pr <N>` would not show it.
+
+```bash
+tuicr review add --session <path> --username "Codex" \
+  --target-file src/main.rs --line 42 "Handle the empty case here."
+tuicr review add --session <path> --username "Codex" "Applied: extracted the parser."
+```
+
+The second form (no `--target-file`) leaves a review-level note, for example to
+tell the user a change was made. The user sees every comment with its author
+badge the next time they run `tuicr pr <N>`.
+
 ## Wrapper Export Output
 
 When the user exports on exit, the tmux, Zellij, and Herdr wrappers print the
@@ -342,6 +376,7 @@ Herdr:
 | Situation | Action |
 |-----------|--------|
 | Multiple plausible active sessions | Ask which session slug to use |
+| `no PR session found for '<slug>'` | Create it with `tuicr review open <N> --repo <checkout>` |
 | No active session, cmux/Rex/tmux/Zellij/Herdr available | Start a new tuicr pane with the matching wrapper |
 | No active session, no multiplexer | Tell the user you are waiting for them to start `tuicr` |
 | cmux wrapper printed no surface ref | Run `cmux list-panes` to find the pane, or ask the user to start `tuicr` themselves |
@@ -355,4 +390,4 @@ Herdr:
 
 - The user only wants raw `git diff` output.
 - The user explicitly asks for a non-tuicr review workflow.
-- The task is remote PR review and no tuicr PR session is involved.
+- The task is remote PR review and the user does not review in tuicr.

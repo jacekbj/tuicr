@@ -36,6 +36,14 @@ When you reopen a pull request you have reviewed before, tuicr preselects the co
 your latest submitted review and marks the commits that review already covered with `✓`
 ([KEYBINDINGS.md](KEYBINDINGS.md#inline-commit-selector)).
 
+When the PR has new commits since you last saved its review, your review carries over to the new
+head: reviewed marks of files the new commits left unchanged, your unsubmitted comments, and the
+description's reviewed mark. A line comment on a file the new commits changed becomes a file
+comment that starts with `(was on line N)` (or `old line N`, `lines A-B`), because that line may now
+hold other code. A comment on a file the new commits took out of the PR or renamed becomes a
+review comment that starts with `(was on <path>)` or `(was on <path> line N)`. Comments already
+submitted stay with the old head.
+
 ## Submit a review
 
 `:submit` opens a picker with four events:

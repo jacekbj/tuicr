@@ -17,6 +17,7 @@ Related references: [CONFIG.md](CONFIG.md) for the config file and themes,
 | `tuicr pr [target]` (`tuicr mr`) | Review a pull request, merge request, or Gerrit change |
 | `tuicr tui pr [target]` (`tuicr tui mr`) | Same, under the explicit TUI subcommand |
 | `tuicr review list` | List persisted review sessions |
+| `tuicr review open <TARGET>` | Create a PR's session without the TUI, or report the existing one (`--repo <checkout>`) |
 | `tuicr review add` | Add a local draft comment to a session |
 | `tuicr review comments` (`tuicr review get`) | Print a session's comments |
 | `tuicr review delete` | Delete one local draft comment (`--comment-id <ID>`) |

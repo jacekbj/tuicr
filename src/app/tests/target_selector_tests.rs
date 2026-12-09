@@ -2274,6 +2274,279 @@ fn should_carry_draft_comments_for_unchanged_files_when_pr_head_advances() {
 }
 
 #[test]
+fn should_keep_draft_comments_of_a_changed_file_as_file_comments_when_pr_head_advances() {
+    // given draft and submitted comments on a file at the old PR head
+    let mut app = build_app();
+    let summary = sample_pr(424257, "head-a");
+    let mut details_a = test_pr_details(424257, "head-a");
+    details_a.head_sha = "aaaaaaaaaaaaaaaa".to_string();
+    let backend_a = Box::new(FakeForgeBackend::open_pr_details(
+        details_a.clone(),
+        two_file_patch("new changed"),
+    ));
+    app.open_pr_with_backend(&summary, backend_a, None).unwrap();
+    let changed_path = PathBuf::from("src/changed.rs");
+    let review = app.session.get_file_mut(&changed_path).unwrap();
+    review.add_file_comment(Comment::new(
+        "file draft".to_string(),
+        CommentType::from_id("note"),
+        None,
+    ));
+    review.add_line_comment(
+        2,
+        Comment::new(
+            "later line draft".to_string(),
+            CommentType::from_id("note"),
+            Some(LineSide::New),
+        ),
+    );
+    review.add_line_comment(
+        1,
+        Comment::new(
+            "old side draft".to_string(),
+            CommentType::from_id("issue"),
+            Some(LineSide::Old),
+        ),
+    );
+    review.add_line_comment(
+        3,
+        Comment::new_with_range(
+            "range draft".to_string(),
+            CommentType::from_id("note"),
+            Some(LineSide::New),
+            LineRange::new(2, 3),
+        ),
+    );
+    let mut submitted = Comment::new(
+        "submitted".to_string(),
+        CommentType::from_id("note"),
+        Some(LineSide::New),
+    );
+    submitted.lifecycle_state = crate::model::comment::CommentLifecycleState::Submitted;
+    review.add_line_comment(1, submitted);
+    let previous = app.session.clone();
+
+    // when the new head changes that file
+    let mut details_b = details_a.clone();
+    details_b.head_sha = "bbbbbbbbbbbbbbbb".to_string();
+    let pr_info_b = crate::forge::traits::PullRequestInfo::from_details(details_b.clone());
+    let opened = crate::forge::pr_open::prepare_open_pr(
+        details_b,
+        structured_patch(&two_file_patch("newer changed")),
+        Vec::new(),
+        PullRequestReviewMetadata::default(),
+        pr_info_b,
+        None,
+    )
+    .unwrap();
+    let next = App::reviewed_state_carried_forward(
+        &previous,
+        opened.session.clone(),
+        &opened.diff_files,
+        &[],
+    );
+
+    // then its drafts survive as file comments naming their old lines, in
+    // line order, and submitted comments still stay behind.
+    let carried = next.files.get(&changed_path).unwrap();
+    assert!(carried.line_comments.is_empty());
+    let contents: Vec<_> = carried
+        .file_comments
+        .iter()
+        .map(|comment| comment.content.as_str())
+        .collect();
+    assert_eq!(
+        contents,
+        vec![
+            "file draft",
+            "(was on old line 1) old side draft",
+            "(was on line 2) later line draft",
+            "(was on lines 2-3) range draft",
+        ]
+    );
+    assert!(
+        carried
+            .file_comments
+            .iter()
+            .all(|comment| comment.side.is_none() && comment.line_range.is_none())
+    );
+}
+
+#[test]
+fn should_keep_draft_comments_of_a_vanished_file_as_review_comments_when_pr_head_advances() {
+    // given drafts and a submitted comment on a file at the old PR head
+    let mut app = build_app();
+    let summary = sample_pr(424258, "head-a");
+    let mut details_a = test_pr_details(424258, "head-a");
+    details_a.head_sha = "aaaaaaaaaaaaaaaa".to_string();
+    let backend_a = Box::new(FakeForgeBackend::open_pr_details(
+        details_a.clone(),
+        two_file_patch("new changed"),
+    ));
+    app.open_pr_with_backend(&summary, backend_a, None).unwrap();
+    app.session.review_comments.push(Comment::new(
+        "review draft".to_string(),
+        CommentType::from_id("note"),
+        None,
+    ));
+    let changed_path = PathBuf::from("src/changed.rs");
+    let review = app.session.get_file_mut(&changed_path).unwrap();
+    review.add_file_comment(Comment::new(
+        "file draft".to_string(),
+        CommentType::from_id("note"),
+        None,
+    ));
+    review.add_line_comment(
+        2,
+        Comment::new(
+            "line draft".to_string(),
+            CommentType::from_id("issue"),
+            Some(LineSide::New),
+        ),
+    );
+    let mut submitted = Comment::new(
+        "submitted".to_string(),
+        CommentType::from_id("note"),
+        Some(LineSide::New),
+    );
+    submitted.lifecycle_state = crate::model::comment::CommentLifecycleState::Submitted;
+    review.add_line_comment(1, submitted);
+    let previous = app.session.clone();
+
+    // when the new head no longer has that file in the PR diff
+    let mut details_b = details_a.clone();
+    details_b.head_sha = "bbbbbbbbbbbbbbbb".to_string();
+    let pr_info_b = crate::forge::traits::PullRequestInfo::from_details(details_b.clone());
+    let opened = crate::forge::pr_open::prepare_open_pr(
+        details_b,
+        structured_patch(crate::forge::github::gh::tests_fixture::SIMPLE_PATCH),
+        Vec::new(),
+        PullRequestReviewMetadata::default(),
+        pr_info_b,
+        None,
+    )
+    .unwrap();
+    let next = App::reviewed_state_carried_forward(
+        &previous,
+        opened.session.clone(),
+        &opened.diff_files,
+        &[],
+    );
+
+    // then its drafts survive as review comments naming the file and line
+    // they were on, and the submitted comment stays behind.
+    assert!(!next.files.contains_key(&changed_path));
+    let contents: Vec<_> = next
+        .review_comments
+        .iter()
+        .map(|comment| comment.content.as_str())
+        .collect();
+    assert_eq!(
+        contents,
+        vec![
+            "review draft",
+            "(was on src/changed.rs) file draft",
+            "(was on src/changed.rs line 2) line draft",
+        ]
+    );
+    assert!(
+        next.review_comments
+            .iter()
+            .all(|comment| comment.side.is_none() && comment.line_range.is_none())
+    );
+}
+
+#[test]
+fn should_add_drafts_written_at_the_old_head_to_an_existing_new_head_session_on_reload() {
+    // given an app at head A with a draft saved before the PR moved
+    let _reviews = TestReviewsDir::new();
+    let mut app = build_app();
+    let summary = sample_pr(424259, "head-a");
+    let mut details_a = test_pr_details(424259, "head-a");
+    details_a.head_sha = "aaaaaaaaaaaaaaaa".to_string();
+    let stable_path = PathBuf::from("src/stable.rs");
+    let backend_a = Box::new(FakeForgeBackend::open_pr_details(
+        details_a.clone(),
+        two_file_patch("new changed"),
+    ));
+    app.open_pr_with_backend(&summary, backend_a, None).unwrap();
+    let mut early = Comment::new(
+        "early draft".to_string(),
+        CommentType::from_id("note"),
+        None,
+    );
+    early.created_at -= chrono::Duration::minutes(1);
+    app.session
+        .get_file_mut(&stable_path)
+        .unwrap()
+        .add_file_comment(early);
+    app.save_current_session_merging_external().unwrap();
+
+    // and a session at head B, made from A as `review open` makes it, where
+    // the carried draft was then deleted
+    let mut details_b = details_a.clone();
+    details_b.head_sha = "bbbbbbbbbbbbbbbb".to_string();
+    let opened_b = crate::forge::pr_open::prepare_open_pr(
+        details_b.clone(),
+        structured_patch(&two_file_patch("newer changed")),
+        Vec::new(),
+        PullRequestReviewMetadata::default(),
+        crate::forge::traits::PullRequestInfo::from_details(details_b.clone()),
+        None,
+    )
+    .unwrap();
+    let key_b = opened_b.key.clone();
+    let mut session_b = App::opened_pr_with_persisted_session(opened_b)
+        .unwrap()
+        .session;
+    assert_eq!(session_b.files[&stable_path].file_comments.len(), 1);
+    session_b
+        .get_file_mut(&stable_path)
+        .unwrap()
+        .file_comments
+        .clear();
+    crate::persistence::save_session(&session_b).unwrap();
+
+    // and a draft the user wrote at A after that
+    app.session
+        .get_file_mut(&stable_path)
+        .unwrap()
+        .add_line_comment(
+            1,
+            Comment::new(
+                "later draft".to_string(),
+                CommentType::from_id("note"),
+                Some(LineSide::New),
+            ),
+        );
+
+    // when the app reloads the PR at head B
+    let backend_b = Box::new(FakeForgeBackend::open_pr_details(
+        details_b,
+        two_file_patch("newer changed"),
+    ));
+    let head_changed = app
+        .reload_pull_request_with_backend(backend_b, None)
+        .unwrap();
+
+    // then B's session gains the later draft, keeps the deletion, and is
+    // saved with it.
+    assert!(head_changed);
+    let stable_review = app.session.files.get(&stable_path).unwrap();
+    assert!(stable_review.file_comments.is_empty());
+    assert_eq!(stable_review.line_comments[&1].len(), 1);
+    assert_eq!(stable_review.line_comments[&1][0].content, "later draft");
+    let (_path, saved) = crate::persistence::load_pr_session(&key_b)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        saved.files[&stable_path].line_comments[&1][0].content,
+        "later draft"
+    );
+    assert!(saved.files[&stable_path].file_comments.is_empty());
+}
+
+#[test]
 fn should_carry_reviewed_marks_for_unchanged_files_when_pr_head_advances() {
     // given an app already in PR mode with two reviewed files at head A
     let mut app = build_app();
@@ -2323,8 +2596,8 @@ fn should_carry_reviewed_marks_for_unchanged_files_when_pr_head_advances() {
         .reload_pull_request_with_backend(backend_b, None)
         .unwrap();
 
-    // then unchanged files stay reviewed, changed files reopen, and
-    // draft comments on unchanged files move to the new head.
+    // then unchanged files stay reviewed, changed files reopen, and draft
+    // file comments of both files move to the new head.
     assert!(head_changed);
     assert!(app.session.is_file_scope_reviewed(&stable_path));
     assert!(!app.session.is_file_scope_reviewed(&changed_path));
@@ -2332,7 +2605,11 @@ fn should_carry_reviewed_marks_for_unchanged_files_when_pr_head_advances() {
     assert_eq!(stable_review.file_comments.len(), 1);
     assert_eq!(stable_review.file_comments[0].content, "old-head draft");
     let changed_review = app.session.files.get(&changed_path).unwrap();
-    assert!(changed_review.file_comments.is_empty());
+    assert_eq!(changed_review.file_comments.len(), 1);
+    assert_eq!(
+        changed_review.file_comments[0].content,
+        "changed-file draft"
+    );
 }
 
 #[test]
@@ -4390,10 +4667,20 @@ fn should_drop_removed_commit_message_reviews_and_lock_state_when_carrying_forwa
         &[sample_pr_commit("kept1112222", "kept")],
     );
 
-    // then only the kept message's review comes along
+    // then only the kept message's review comes along, and the removed
+    // message's draft survives as a review comment naming it
     assert!(carried.files[&kept].is_scope_reviewed());
     assert_eq!(carried.files[&kept].file_comments.len(), 1);
     assert!(!carried.files.contains_key(&gone));
+    let review_comments: Vec<_> = carried
+        .review_comments
+        .iter()
+        .map(|comment| comment.content.as_str())
+        .collect();
+    assert_eq!(
+        review_comments,
+        vec!["(was on Commit Message (gone222)) draft"]
+    );
 }
 
 #[test]

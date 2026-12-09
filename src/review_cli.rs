@@ -6,12 +6,16 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::app::App;
 use crate::cli::{LineSideArg, ReviewCommand};
 use crate::config;
 use crate::error::{Result, TuicrError};
+use crate::forge::pr_open::OpenedPullRequest;
+use crate::forge::remote_comments::PrCommentsVisibility;
+use crate::forge::traits::{PrSessionKey, PullRequestTarget};
 use crate::model::comment::{self, CommentLifecycleState};
 use crate::model::{ClearScope, Comment, CommentType, LineRange, LineSide, ReviewSession};
-use crate::persistence::storage;
+use crate::persistence::{self, storage};
 use crate::review_store::{
     AddCommentRequest, CommentTarget, ReviewStore, SessionRef, SessionSummary,
 };
@@ -25,6 +29,7 @@ pub fn run(command: ReviewCommand) -> Result<()> {
 fn run_with_writer(command: ReviewCommand, out: &mut impl Write) -> Result<()> {
     match command {
         ReviewCommand::List { repo, all } => list_sessions(&repo, all, out),
+        ReviewCommand::Open { target, repo } => open_pr_session(&target, &repo, out),
         ReviewCommand::Add {
             session,
             input,
@@ -101,6 +106,136 @@ fn delete_comment(
     serde_json::to_writer_pretty(&mut *out, &serde_json::json!({ "deleted": comment_id }))?;
     writeln!(out)?;
     Ok(())
+}
+
+/// `tuicr review open`: resolve and fetch the PR the way `tuicr pr` run in
+/// `repo` does, then make sure its session exists at the PR's current head.
+fn open_pr_session(target: &str, repo: &Path, out: &mut impl Write) -> Result<()> {
+    use crate::forge::canonical::pr_target_repository;
+    use crate::forge::github::gh::SystemGhRunner;
+
+    if !repo.is_dir() {
+        return Err(TuicrError::InvalidInput(format!(
+            "--repo {} is not a directory; `review open` takes a checkout path",
+            repo.display()
+        )));
+    }
+    let repo = std::path::absolute(repo)?;
+    let parsed = parse_open_target(target)?;
+    let origin = crate::forge::detect_forge_repository(&repo);
+    let target_repo = pr_target_repository(
+        parsed.repository.as_ref(),
+        None,
+        origin.as_ref(),
+        &SystemGhRunner,
+    )
+    .ok_or_else(|| {
+        TuicrError::Forge(format!(
+            "cannot tell which repository PR '{target}' is on: {} has no forge remote. \
+             Pass --repo <checkout>, or use owner/repo#N or a PR URL.",
+            repo.display()
+        ))
+    })?;
+    // As in `tuicr pr`: the checkout filters the diff through its
+    // `.tuicrignore` only when it is a checkout of the PR's repository.
+    let local_checkout = crate::forge::local_checkout_for_repo(&repo, &target_repo);
+    // Checks and conversation comments feed only the TUI's PR panel, never
+    // the session, so they are not fetched.
+    let backend =
+        crate::app::create_forge_backend(&target_repo, local_checkout.clone(), false, false);
+    let opened = crate::forge::pr_open::open_pull_request(
+        backend.as_ref(),
+        parsed,
+        local_checkout.as_deref(),
+    )?;
+    let config = config::load_config()
+        .ok()
+        .and_then(|outcome| outcome.config);
+    let visibility = PrCommentsVisibility::from_config(
+        config
+            .as_ref()
+            .and_then(|cfg| cfg.pr_comments_visibility.as_deref()),
+    );
+    let ensured = ensure_pr_session(opened, visibility)?;
+    serde_json::to_writer_pretty(&mut *out, &OpenOutput::from(ensured))?;
+    writeln!(out)?;
+    Ok(())
+}
+
+/// A PR slug (`gh:owner/repo/pr/N`, as `review list` prints it), or any
+/// target `tuicr pr` accepts.
+fn parse_open_target(target: &str) -> Result<PullRequestTarget> {
+    if let Ok(Slug::Pr(slug)) = target.parse::<Slug>() {
+        let repository = slug.repository().ok_or_else(|| {
+            TuicrError::InvalidInput(format!("PR slug '{target}' names no host; add `@<host>`"))
+        })?;
+        return Ok(PullRequestTarget::with_repository(
+            repository,
+            slug.number,
+            target,
+        ));
+    }
+    crate::forge::pr_open::parse_pr_target(target)
+}
+
+/// The session `review open` found or created.
+#[derive(Debug)]
+struct EnsuredPrSession {
+    path: PathBuf,
+    session: ReviewSession,
+    key: PrSessionKey,
+    /// No session existed at this head, so this call wrote one.
+    created: bool,
+    /// The created session took its drafts and marks from the session of an
+    /// older head of the same PR.
+    carried: bool,
+}
+
+/// Return the PR's session at the opened head, creating it when missing.
+///
+/// An existing session is returned as it is, not rewritten. A new one is
+/// built the way `tuicr pr` builds it: the configured comment visibility is
+/// seeded first, then the review of an older head is carried forward, so the
+/// TUI later opens exactly this file.
+fn ensure_pr_session(
+    mut opened: OpenedPullRequest,
+    visibility: Option<PrCommentsVisibility>,
+) -> Result<EnsuredPrSession> {
+    let key = opened.key.clone();
+    if let Some((path, session)) = persistence::load_pr_session(&key)? {
+        return Ok(EnsuredPrSession {
+            path,
+            session,
+            key,
+            created: false,
+            carried: false,
+        });
+    }
+    if let Some(visibility) = visibility {
+        opened.session.remote_comments_visibility = visibility;
+    }
+    let had_previous_head = matches!(
+        persistence::load_previous_head_pr_session(&key),
+        Ok(Some(_))
+    );
+    let session = App::opened_pr_with_persisted_session(opened)?.session;
+    let identity = session.clone();
+    // Another writer may create the file between the lookup above and this
+    // locked save; its session then wins and is reported as not created.
+    let (path, session, created) =
+        storage::save_session_by_identity(&identity, None, |persisted| {
+            Ok(match persisted {
+                Some(persisted) => (persisted, false),
+                None => (session, true),
+            })
+        })?;
+    Ok(EnsuredPrSession {
+        path,
+        session,
+        key,
+        created,
+        carried: created && had_previous_head,
+    })
 }
 
 fn list_sessions(repo: &Path, all: bool, out: &mut impl Write) -> Result<()> {
@@ -595,6 +730,36 @@ fn lifecycle_id(state: CommentLifecycleState) -> &'static str {
         CommentLifecycleState::LocalDraft => "local_draft",
         CommentLifecycleState::PushedDraft => "pushed_draft",
         CommentLifecycleState::Submitted => "submitted",
+    }
+}
+
+#[derive(Debug, Serialize)]
+struct OpenOutput {
+    slug: String,
+    path: String,
+    head_sha: String,
+    created: bool,
+    carried: bool,
+    files: Vec<String>,
+}
+
+impl From<EnsuredPrSession> for OpenOutput {
+    fn from(ensured: EnsuredPrSession) -> Self {
+        let mut files: Vec<String> = ensured
+            .session
+            .files
+            .keys()
+            .map(|path| path.to_string_lossy().to_string())
+            .collect();
+        files.sort();
+        Self {
+            slug: Slug::from(&ensured.key).to_string(),
+            path: ensured.path.display().to_string(),
+            head_sha: ensured.key.head_sha,
+            created: ensured.created,
+            carried: ensured.carried,
+            files,
+        }
     }
 }
 
@@ -1132,5 +1297,384 @@ mod tests {
         ))
         .unwrap();
         assert_eq!(value["author"], "review-agent");
+    }
+
+    // ---- review open ----------------------------------------------------------
+
+    const HEAD_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const HEAD_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    const PR_SLUG: &str = "gh:octo/demo/pr/7";
+
+    /// Points the thread's reviews dir at a temp dir for one test.
+    struct ReviewsDirGuard {
+        _temp: tempfile::TempDir,
+    }
+
+    impl Drop for ReviewsDirGuard {
+        fn drop(&mut self) {
+            storage::set_test_reviews_dir(None);
+        }
+    }
+
+    fn with_reviews_dir() -> ReviewsDirGuard {
+        let temp = tempdir().unwrap();
+        storage::set_test_reviews_dir(Some(temp.path().join("reviews")));
+        ReviewsDirGuard { _temp: temp }
+    }
+
+    /// PR octo/demo#7 at `head`: `src/same.rs` is the same at every head,
+    /// `src/changed.rs` gains the line `changed_to`.
+    fn opened_pr(head: &str, changed_to: &str) -> OpenedPullRequest {
+        use crate::forge::traits::{
+            ForgeRepository, PullRequestDetails, PullRequestInfo, PullRequestReviewMetadata,
+        };
+
+        let details = PullRequestDetails {
+            repository: ForgeRepository::github("github.com", "octo", "demo"),
+            number: 7,
+            title: "Add greeting".to_string(),
+            url: "https://github.com/octo/demo/pull/7".to_string(),
+            state: "OPEN".to_string(),
+            is_draft: false,
+            author: Some("alice".to_string()),
+            head_ref_name: "feature".to_string(),
+            base_ref_name: "main".to_string(),
+            head_sha: head.to_string(),
+            base_sha: "1111111111111111111111111111111111111111".to_string(),
+            body: String::new(),
+            updated_at: None,
+            closed: false,
+            merged_at: None,
+            diff_start_sha: None,
+        };
+        let patch = format!(
+            "diff --git a/src/same.rs b/src/same.rs\n\
+             index 1111111..2222222 100644\n\
+             --- a/src/same.rs\n\
+             +++ b/src/same.rs\n\
+             @@ -1,2 +1,2 @@\n \
+             fn same() {{\n\
+             -    old();\n\
+             +    new();\n\
+             diff --git a/src/changed.rs b/src/changed.rs\n\
+             index 3333333..4444444 100644\n\
+             --- a/src/changed.rs\n\
+             +++ b/src/changed.rs\n\
+             @@ -1,2 +1,2 @@\n \
+             fn changed() {{\n\
+             -    before();\n\
+             +    {changed_to}();\n"
+        );
+        crate::forge::pr_open::prepare_open_pr(
+            details.clone(),
+            crate::vcs::diff_parser::git_fixture_file_patches(&patch),
+            Vec::new(),
+            PullRequestReviewMetadata::default(),
+            PullRequestInfo::from_details(details),
+            None,
+        )
+        .unwrap()
+    }
+
+    fn line_contents(session: &ReviewSession, path: &str, line: u32) -> Vec<String> {
+        session.files[&PathBuf::from(path)]
+            .line_comments
+            .get(&line)
+            .map(|comments| comments.iter().map(|c| c.content.clone()).collect())
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn should_create_a_pr_session_that_its_slug_resolves_and_add_writes_to() {
+        // given no session for the PR
+        let _dir = with_reviews_dir();
+
+        // when review open runs
+        let ensured = ensure_pr_session(opened_pr(HEAD_A, "first"), None).unwrap();
+        let output = serde_json::to_value(OpenOutput::from(ensured)).unwrap();
+
+        // then a session file exists at the PR head, listing the PR's files
+        assert_eq!(output["slug"], PR_SLUG);
+        assert_eq!(output["head_sha"], HEAD_A);
+        assert_eq!(output["created"], true);
+        assert_eq!(output["carried"], false);
+        assert_eq!(
+            output["files"],
+            serde_json::json!(["src/changed.rs", "src/same.rs"])
+        );
+        let path = PathBuf::from(output["path"].as_str().unwrap());
+        assert!(path.exists());
+        // and the slug resolves to it, so `review add` can write a comment
+        let resolved = ReviewStore::new().resolve_pr_session(PR_SLUG).unwrap();
+        assert_eq!(resolved, Some(SessionRef::from_path(path.clone())));
+        run_with_writer(
+            ReviewCommand::Add {
+                session: PR_SLUG.to_string(),
+                input: None,
+                repo: PathBuf::from("."),
+                comment_type: "none".to_string(),
+                file: Some(PathBuf::from("src/same.rs")),
+                line: Some(2),
+                end_line: None,
+                side: LineSideArg::New,
+                username: Some("agent".to_string()),
+                content: Some("agent note".to_string()),
+            },
+            &mut Vec::new(),
+        )
+        .unwrap();
+        let saved = storage::load_session(&path).unwrap();
+        assert_eq!(line_contents(&saved, "src/same.rs", 2), vec!["agent note"]);
+    }
+
+    #[test]
+    fn should_return_the_existing_session_unchanged_when_opened_again() {
+        // given a session at the PR head holding a comment
+        let _dir = with_reviews_dir();
+        let first = ensure_pr_session(opened_pr(HEAD_A, "first"), None).unwrap();
+        let store = ReviewStore::new();
+        store
+            .add_comment(
+                &SessionRef::from_path(first.path.clone()),
+                AddCommentRequest {
+                    target: CommentTarget::Line {
+                        path: PathBuf::from("src/same.rs"),
+                        line: 2,
+                        side: LineSide::New,
+                    },
+                    content: "kept".to_string(),
+                    comment_type: CommentType::from_id("none"),
+                    author: "agent".to_string(),
+                    commit_id: None,
+                },
+            )
+            .unwrap();
+        let bytes = fs::read(&first.path).unwrap();
+        let modified = fs::metadata(&first.path).unwrap().modified().unwrap();
+
+        // when review open runs again at the same head, with a configured
+        // visibility
+        let again = ensure_pr_session(opened_pr(HEAD_A, "first"), Some(PrCommentsVisibility::Hide))
+            .unwrap();
+
+        // then it reports the same file and leaves it as it was
+        assert!(!again.created);
+        assert!(!again.carried);
+        assert_eq!(again.path, first.path);
+        assert_eq!(fs::read(&again.path).unwrap(), bytes);
+        assert_eq!(
+            fs::metadata(&again.path).unwrap().modified().unwrap(),
+            modified
+        );
+        assert_eq!(
+            line_contents(&again.session, "src/same.rs", 2),
+            vec!["kept"]
+        );
+        assert_eq!(
+            again.session.remote_comments_visibility,
+            PrCommentsVisibility::Unresolved
+        );
+    }
+
+    #[test]
+    fn should_list_the_files_of_an_existing_narrowed_session() {
+        // given a session at the PR head narrowed to one commit, holding
+        // only one of the PR's files
+        let _dir = with_reviews_dir();
+        let mut narrowed = opened_pr(HEAD_A, "first").session;
+        narrowed.files.remove(&PathBuf::from("src/changed.rs"));
+        narrowed.commit_selection_range = Some((0, 0));
+        ReviewStore::new().save_review(&narrowed).unwrap();
+
+        // when review open runs at that head
+        let ensured = ensure_pr_session(opened_pr(HEAD_A, "first"), None).unwrap();
+
+        // then the persisted session is reported, with its own files
+        assert!(!ensured.created);
+        let output = serde_json::to_value(OpenOutput::from(ensured)).unwrap();
+        assert_eq!(output["files"], serde_json::json!(["src/same.rs"]));
+    }
+
+    #[test]
+    fn should_seed_a_new_session_with_the_configured_visibility() {
+        // given no session for the PR
+        let _dir = with_reviews_dir();
+
+        // when review open runs with `pr_comments_visibility = "hide"`
+        let ensured =
+            ensure_pr_session(opened_pr(HEAD_A, "first"), Some(PrCommentsVisibility::Hide))
+                .unwrap();
+
+        // then the saved session starts hidden, as `tuicr pr` would save it
+        let saved = storage::load_session(&ensured.path).unwrap();
+        assert_eq!(saved.remote_comments_visibility, PrCommentsVisibility::Hide);
+    }
+
+    #[test]
+    fn should_carry_the_review_of_an_older_head_into_a_new_session() {
+        // given a session at head A with marks, drafts and a submitted comment
+        let _dir = with_reviews_dir();
+        let old = ensure_pr_session(opened_pr(HEAD_A, "first"), None).unwrap();
+        let mut session = old.session.clone();
+        let same = session
+            .files
+            .get_mut(&PathBuf::from("src/same.rs"))
+            .unwrap();
+        same.mark_scope_reviewed();
+        same.add_line_comment(
+            2,
+            Comment::new(
+                "draft on same".to_string(),
+                CommentType::from_id("none"),
+                Some(LineSide::New),
+            ),
+        );
+        session
+            .files
+            .get_mut(&PathBuf::from("src/changed.rs"))
+            .unwrap()
+            .add_line_comment(
+                2,
+                Comment::new(
+                    "draft on changed".to_string(),
+                    CommentType::from_id("none"),
+                    Some(LineSide::New),
+                ),
+            );
+        session.review_comments.push(Comment::new(
+            "review draft".to_string(),
+            CommentType::from_id("none"),
+            None,
+        ));
+        let mut submitted =
+            Comment::new("submitted".to_string(), CommentType::from_id("none"), None);
+        submitted.lifecycle_state = CommentLifecycleState::Submitted;
+        session.review_comments.push(submitted);
+        session.pr_description_reviewed = true;
+        session.remote_comments_visibility = PrCommentsVisibility::All;
+        ReviewStore::new().save_review(&session).unwrap();
+
+        // when the PR moves to head B, which changes src/changed.rs, and
+        // review open runs with `pr_comments_visibility = "hide"`
+        let ensured = ensure_pr_session(
+            opened_pr(HEAD_B, "second"),
+            Some(PrCommentsVisibility::Hide),
+        )
+        .unwrap();
+
+        // then a new session at head B carries the review forward
+        assert!(ensured.created);
+        assert!(ensured.carried);
+        assert_ne!(ensured.path, old.path);
+        let saved = storage::load_session(&ensured.path).unwrap();
+        assert!(saved.is_file_scope_reviewed(&PathBuf::from("src/same.rs")));
+        assert_eq!(
+            line_contents(&saved, "src/same.rs", 2),
+            vec!["draft on same"]
+        );
+        let changed = &saved.files[&PathBuf::from("src/changed.rs")];
+        assert!(!saved.is_file_scope_reviewed(&PathBuf::from("src/changed.rs")));
+        assert_eq!(
+            changed
+                .file_comments
+                .iter()
+                .map(|c| c.content.as_str())
+                .collect::<Vec<_>>(),
+            vec!["(was on line 2) draft on changed"]
+        );
+        // and a submitted comment stays behind
+        assert_eq!(
+            saved
+                .review_comments
+                .iter()
+                .map(|c| c.content.as_str())
+                .collect::<Vec<_>>(),
+            vec!["review draft"]
+        );
+        assert!(saved.pr_description_reviewed);
+        // and the configured visibility wins over the old head's, as in `tuicr pr`
+        assert_eq!(saved.remote_comments_visibility, PrCommentsVisibility::Hide);
+        // and the slug now resolves to the new head's file
+        let resolved = ReviewStore::new().resolve_pr_session(PR_SLUG).unwrap();
+        assert_eq!(resolved, Some(SessionRef::from_path(ensured.path.clone())));
+    }
+
+    #[test]
+    fn should_parse_open_targets_like_tuicr_pr_and_pr_slugs() {
+        use crate::forge::traits::{ForgeKind, ForgeRepository};
+
+        let github = ForgeRepository::github("github.com", "octo", "demo");
+        let cases = [
+            ("7", None),
+            ("octo/demo#7", Some(github.clone())),
+            ("https://github.com/octo/demo/pull/7", Some(github.clone())),
+            ("gh:octo/demo/pr/7", Some(github.clone())),
+            (
+                "gh:octo/demo/pr/7@ghe.example.com",
+                Some(ForgeRepository::github("ghe.example.com", "octo", "demo")),
+            ),
+            (
+                "ge:tools/core/pr/7@gerrit.example.org",
+                Some(ForgeRepository {
+                    kind: ForgeKind::Gerrit,
+                    host: "gerrit.example.org".to_string(),
+                    owner: "tools".to_string(),
+                    name: "core".to_string(),
+                }),
+            ),
+        ];
+        for (input, repository) in cases {
+            let parsed = parse_open_target(input).unwrap_or_else(|e| panic!("{input}: {e}"));
+            assert_eq!(parsed.number, 7, "{input}");
+            assert_eq!(parsed.repository, repository, "{input}");
+        }
+    }
+
+    #[test]
+    fn should_round_trip_a_session_slug_to_its_repository() {
+        use crate::forge::traits::{ForgeKind, ForgeRepository};
+
+        let repositories = [
+            ForgeRepository::github("github.com", "octo", "demo"),
+            ForgeRepository::github("ghe.example.com", "octo", "demo"),
+            ForgeRepository {
+                kind: ForgeKind::Gerrit,
+                host: "gerrit.example.org".to_string(),
+                owner: "tools".to_string(),
+                name: "core".to_string(),
+            },
+        ];
+        for repository in repositories {
+            let key = PrSessionKey::new(repository.clone(), 7, HEAD_A);
+            let slug = Slug::from(&key).to_string();
+            let parsed = parse_open_target(&slug).unwrap();
+            assert_eq!(parsed.repository, Some(repository), "{slug}");
+        }
+    }
+
+    #[test]
+    fn should_reject_a_hostless_gerrit_slug() {
+        let err = parse_open_target("ge:tools/core/pr/7").unwrap_err();
+        assert!(matches!(err, TuicrError::InvalidInput(_)), "{err}");
+    }
+
+    #[test]
+    fn should_fail_without_writing_when_a_bare_number_has_no_forge_remote() {
+        // given a directory with no forge remote
+        let _dir = with_reviews_dir();
+        let checkout = tempdir().unwrap();
+
+        // when review open gets a bare number there
+        let err = open_pr_session("7", checkout.path(), &mut Vec::new()).unwrap_err();
+
+        // then it fails before any forge call and writes no session
+        assert!(matches!(err, TuicrError::Forge(_)), "{err}");
+        assert!(ReviewStore::new().list_all_sessions().unwrap().is_empty());
+    }
+
+    #[test]
+    fn should_reject_a_repo_that_is_not_a_directory() {
+        let err = open_pr_session("7", Path::new("octo/demo"), &mut Vec::new()).unwrap_err();
+        assert!(matches!(err, TuicrError::InvalidInput(_)), "{err}");
     }
 }

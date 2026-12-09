@@ -35,7 +35,7 @@ use std::str::FromStr;
 use git2::Repository;
 
 use crate::forge::parse_any_remote_url_by_hostname;
-use crate::forge::traits::{ForgeKind, PrSessionKey};
+use crate::forge::traits::{ForgeKind, ForgeRepository, PrSessionKey};
 use crate::model::review::SessionDiffSource;
 
 const SHORT_SHA_LEN: usize = 7;
@@ -73,6 +73,22 @@ impl PrSlug {
             host: None,
             ..self.clone()
         }
+    }
+
+    /// The forge repository the slug names: the inverse of the packing
+    /// `Slug::from(&PrSessionKey)` does. `None` for a hostless slug of a
+    /// forge with no default host (Gerrit).
+    pub fn repository(&self) -> Option<ForgeRepository> {
+        let host = self
+            .host
+            .clone()
+            .or_else(|| default_host(self.forge).map(str::to_string))?;
+        Some(ForgeRepository {
+            kind: self.forge,
+            host,
+            owner: self.owner.clone(),
+            name: self.repo.clone(),
+        })
     }
 }
 

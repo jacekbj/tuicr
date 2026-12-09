@@ -3,7 +3,8 @@
 Fixtures: data/github/. Knobs (env): E2E_VARIANT / E2E_VARIANT_FILE (overlay dir),
 E2E_LIST_ROWS / E2E_LIST_FAIL_ABOVE (PR list size, failing load-more),
 E2E_HEAD_MODE=once|every (PR head moves while the PR opens), E2E_HOLD_DIR (core),
-E2E_BASE_OID / E2E_HEAD_OID (PR SHAs that a local repo holds), E2E_DIFF_TOO_LARGE=1 (GitHub refuses the PR diff).
+E2E_BASE_OID / E2E_HEAD_OID (PR SHAs that a local repo holds), E2E_DIFF_TOO_LARGE=1 (GitHub refuses the PR diff),
+E2E_PR_MISSING=1 (`gh pr view` fails as for a PR number the repository does not have).
 """
 
 from __future__ import annotations
@@ -113,6 +114,9 @@ def data_calls_so_far(f: Fake) -> int:
 
 
 def pr_view(f: Fake) -> None:
+    if os.environ.get("E2E_PR_MISSING"):
+        number = f.argv[2] if len(f.argv) > 2 else ""
+        f.fail(f"GraphQL: Could not resolve to a PullRequest with the number of {number}. (repository.pullRequest)")
     mode = os.environ.get("E2E_HEAD_MODE")
     oids = {
         k: os.environ[e] for k, e in (("baseRefOid", "E2E_BASE_OID"), ("headRefOid", "E2E_HEAD_OID")) if e in os.environ
