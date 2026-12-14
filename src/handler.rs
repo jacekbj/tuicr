@@ -1247,6 +1247,7 @@ pub fn handle_command_action(app: &mut App, action: Action) {
                     app.apply_theme(name);
                 }
                 Some(ParsedCommand::File(path)) => handle_export_to_file(app, path),
+                Some(ParsedCommand::ClearTypes(types)) => app.clear_comment_types(&types),
                 None => app.set_message(format!("Unknown command: {cmd}")),
             }
         }
@@ -1263,6 +1264,8 @@ enum ParsedCommand<'a> {
     Theme(&'a str),
     /// `:file <path>`. The path is empty for a bare `:file`.
     File(&'a str),
+    /// `:clearc <type>...`: delete the comments of these types.
+    ClearTypes(Vec<&'a str>),
 }
 
 fn parse_command(cmd: &str) -> Option<ParsedCommand<'_>> {
@@ -1282,6 +1285,12 @@ fn parse_command(cmd: &str) -> Option<ParsedCommand<'_>> {
     }
     if let Some(path) = file_command_path(cmd) {
         return Some(ParsedCommand::File(path));
+    }
+    if let Some(rest) = cmd.strip_prefix("clearc ") {
+        let types: Vec<&str> = rest.split_whitespace().collect();
+        if !types.is_empty() {
+            return Some(ParsedCommand::ClearTypes(types));
+        }
     }
     let name = cmd.strip_prefix("theme ")?.trim();
     (!name.is_empty()).then_some(ParsedCommand::Theme(name))
@@ -2349,6 +2358,7 @@ fn handle_shared_normal_action(app: &mut App, action: Action) {
         // `i` edits the comment at cursor. In vim mode the text cursor starts at
         // the beginning; otherwise (and for `A`) it starts at the end.
         Action::EditComment => edit_comment_at_cursor(app, !app.comment_vim_enabled),
+        Action::ReplyComment => app.reply_to_comment_at_cursor(),
         // `A` (vim only) edits with the text cursor at end-of-line.
         Action::EditCommentAtEnd if app.comment_vim_enabled => edit_comment_at_cursor(app, true),
         Action::CopyCommentAtCursor => handle_copy_comment_at_cursor(app),
@@ -2473,7 +2483,7 @@ mod command_tests {
     fn runs(cmd: &str) -> Option<Invocation> {
         match parse_command(cmd)? {
             ParsedCommand::Run(invocation) => Some(invocation),
-            ParsedCommand::Theme(_) | ParsedCommand::File(_) => None,
+            ParsedCommand::Theme(_) | ParsedCommand::File(_) | ParsedCommand::ClearTypes(_) => None,
         }
     }
 

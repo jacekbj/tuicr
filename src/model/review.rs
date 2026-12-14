@@ -462,7 +462,11 @@ impl ReviewSession {
                     .get(*index)
                     .is_some_and(|comment| !comment.is_locked())
                 {
-                    self.review_comments.remove(*index);
+                    let removed = self.review_comments.remove(*index);
+                    crate::model::thread::remove_with_replies(
+                        &mut self.review_comments,
+                        &removed.id,
+                    );
                     return true;
                 }
             }
@@ -473,7 +477,11 @@ impl ReviewSession {
                         .get(*index)
                         .is_some_and(|comment| !comment.is_locked())
                 {
-                    review.file_comments.remove(*index);
+                    let removed = review.file_comments.remove(*index);
+                    crate::model::thread::remove_with_replies(
+                        &mut review.file_comments,
+                        &removed.id,
+                    );
                     return true;
                 }
             }
@@ -489,7 +497,8 @@ impl ReviewSession {
                         !comment.is_locked() && comment.side.unwrap_or(LineSide::New) == *side
                     })
                 {
-                    comments.remove(*index);
+                    let removed = comments.remove(*index);
+                    crate::model::thread::remove_with_replies(comments, &removed.id);
                     if comments.is_empty() {
                         review.line_comments.remove(line);
                     }
@@ -498,6 +507,19 @@ impl ReviewSession {
             }
         }
         false
+    }
+
+    /// The comment at `location`, if it is still there.
+    pub(crate) fn comment_at(&self, location: &CommentLocation) -> Option<&Comment> {
+        match location {
+            CommentLocation::Review { index } => self.review_comments.get(*index),
+            CommentLocation::File { path, index } => {
+                self.files.get(path)?.file_comments.get(*index)
+            }
+            CommentLocation::Line {
+                path, line, index, ..
+            } => self.files.get(path)?.line_comments.get(line)?.get(*index),
+        }
     }
 
     pub(crate) fn find_comment_by_id(&self, comment_id: &str) -> Option<CommentLocation> {

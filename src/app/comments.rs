@@ -839,7 +839,7 @@ impl App {
         )
     }
 
-    fn find_comment_at_cursor(&self) -> Option<CommentLocation> {
+    pub(in crate::app) fn find_comment_at_cursor(&self) -> Option<CommentLocation> {
         let target = self.diff_state.cursor_line;
         let commit_set = self.selected_commit_set();
         match self.line_annotations.get(target) {
@@ -1335,6 +1335,7 @@ impl App {
         self.comment_is_review_level = false;
         self.editing_comment_id = None;
         self.comment_line_range = None;
+        self.reply_to_comment_id = None;
     }
 
     /// True when the comment with this id has already been written to the forge.
@@ -1357,6 +1358,11 @@ impl App {
         }
 
         let content = self.comment_buffer.trim().to_string();
+
+        if let Some(root_id) = self.reply_to_comment_id.clone() {
+            self.save_reply(&root_id, &content);
+            return;
+        }
 
         let mut message = "Error: Could not save comment".to_string();
         let mut autosave_error = None;

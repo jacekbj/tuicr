@@ -284,6 +284,12 @@ pub enum ReviewCommand {
         #[arg(long, value_enum, default_value_t = LineSideArg::New)]
         side: LineSideArg,
 
+        /// Reply in the thread of the comment with this id (from `tuicr review
+        /// comments`). The reply takes the thread's file, line and side, so
+        /// target flags are not allowed with it.
+        #[arg(long = "reply-to", value_name = "ID", conflicts_with_all = ["file", "input"])]
+        reply_to: Option<String>,
+
         /// Author stamped on the new comment. Pass an explicit value when
         /// invoking from an agent (e.g. `--username "Claude Opus 4.7"`) so
         /// human and agent comments are visually distinguished in the TUI.
@@ -339,10 +345,46 @@ pub enum ReviewCommand {
         #[arg(long, value_name = "SESSION")]
         session: String,
 
+        /// Clear only comments of this type, with the replies of those that
+        /// start a thread. Repeat for several types.
+        #[arg(long = "type", value_name = "TYPE")]
+        types: Vec<String>,
+
         /// Repo selector used to resolve a local session slug (path or
         /// `owner/repo`). PR slugs and JSON paths resolve without it.
         #[arg(long, value_name = "PATH|OWNER/REPO", default_value = ".")]
         repo: PathBuf,
+    },
+
+    /// Print each local thread that asks an agent a question and is waiting
+    /// for its answer, as one JSON line, and keep watching for more.
+    Watch {
+        /// Session slug from `tuicr review list` (local or PR), or path to a
+        /// session JSON file.
+        #[arg(long, value_name = "SESSION")]
+        session: String,
+
+        /// Repo selector used to resolve a local session slug (path or
+        /// `owner/repo`). PR slugs and JSON paths resolve without it.
+        #[arg(long, value_name = "PATH|OWNER/REPO", default_value = ".")]
+        repo: PathBuf,
+
+        /// Comment type that marks a question for the agent.
+        #[arg(long = "type", value_name = "TYPE", default_value = "ask")]
+        ask_type: String,
+
+        /// Author name the agent replies under (`review add --username`). A
+        /// thread waits while its newest comment is by someone else.
+        #[arg(long, value_name = "NAME")]
+        agent: String,
+
+        /// How often to read the session, in milliseconds.
+        #[arg(long = "interval-ms", value_name = "MS", default_value_t = 2000)]
+        interval_ms: u64,
+
+        /// Print the threads waiting now and exit instead of watching.
+        #[arg(long)]
+        once: bool,
     },
 
     /// Clear all comments and review marks in a persisted session.
@@ -1428,6 +1470,7 @@ mod tests {
                 end_line: None,
                 side: LineSideArg::Old,
                 username: None,
+                reply_to: None,
                 content: Some("Handle the empty case".to_string()),
             })
         );
@@ -1499,6 +1542,7 @@ mod tests {
                 end_line: None,
                 side: LineSideArg::New,
                 username: None,
+                reply_to: None,
                 content: None,
             })
         );

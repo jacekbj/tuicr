@@ -163,7 +163,7 @@ pub(crate) fn has_exportable_comments(
     diff_source: &DiffSource,
     remote_threads: &[RemoteReviewThread],
 ) -> bool {
-    session.has_comments()
+    crate::model::thread::has_shared_comments(session)
         || (matches!(diff_source, DiffSource::PullRequest(_))
             && remote_threads.iter().any(RemoteReviewThread::is_active))
 }
@@ -714,6 +714,9 @@ fn generate_markdown(
     let review_comment_location = review_scope_label(diff_source);
 
     for comment in &session.review_comments {
+        if !crate::model::thread::is_shared(comment) {
+            continue;
+        }
         all_comments.push((
             review_comment_location.clone(),
             None,
@@ -738,6 +741,9 @@ fn generate_markdown(
 
         // File comments (no line number)
         for comment in &review.file_comments {
+            if !crate::model::thread::is_shared(comment) {
+                continue;
+            }
             all_comments.push((
                 path_str.clone(),
                 None,
@@ -755,6 +761,9 @@ fn generate_markdown(
 
         for (line, comments) in line_comments {
             for comment in comments {
+                if !crate::model::thread::is_shared(comment) {
+                    continue;
+                }
                 // Use comment's line_range if available, otherwise use the key line
                 let line_range = comment
                     .line_range

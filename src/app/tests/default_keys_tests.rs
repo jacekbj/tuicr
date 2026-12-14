@@ -313,6 +313,7 @@ fn review_pane() -> Vec<Row> {
         bind([ch('C')], A::AddFileComment),
         bind([ch('i')], A::EditComment),
         bind([ch('A')], A::EditCommentAtEnd),
+        bind([ch('a')], A::ReplyComment),
         bind([ch('e')], A::EditFile),
         bind([ch('v'), ch('V'), ctrl('v'), alt('v')], A::EnterVisualMode),
         bind([ch('y')], A::ExportToClipboard),

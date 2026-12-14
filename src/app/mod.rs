@@ -1369,6 +1369,9 @@ pub struct App {
     pub comment_is_file_level: bool,
     pub comment_line: Option<(u32, LineSide)>,
     pub editing_comment_id: Option<String>,
+    /// First comment of the thread the comment being written replies to,
+    /// set by `a` (`reply-comment`). `None` for every other comment.
+    pub reply_to_comment_id: Option<String>,
 
     pub visual_selection: Option<VisualSelection>,
     /// True once the active mouse drag has actually moved off the press cell.
@@ -2376,6 +2379,7 @@ mod session;
 pub mod sessions_tab;
 mod submit;
 mod theme_picker;
+mod threads;
 mod tree;
 mod visual;
 

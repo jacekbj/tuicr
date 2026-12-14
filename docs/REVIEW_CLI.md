@@ -209,6 +209,63 @@ adding to it while the TUI watches. If the TUI created that session it removes
 it on exit when still empty; otherwise the empty session stays behind, hidden
 on the Sessions tab (`a` shows it, `dd` deletes it).
 
+## Threads and questions for an agent
+
+Local comments can have replies. A reply belongs to the thread of the comment it
+answers, and threads are one level deep: a reply to a reply joins the same
+thread. In the TUI, `a` on a local comment opens a reply; replies are drawn
+right under their thread with `├─↳` in the box's top border, and a line can hold
+several threads. Deleting a thread's first comment deletes its replies.
+
+Threads stay local. Replies, and threads whose first comment has the `ask`
+type, are never submitted to the forge and are left out of the clipboard
+export. A session without replies or `ask` comments works exactly as before.
+
+### Asking an agent
+
+A comment of type `ask` is a question for an agent session that watches the
+review. Define the type in `comment_types` (see
+[CONFIG.md](CONFIG.md#comment-types)) so it can be picked with Tab:
+
+```toml
+{ id = "ask", label = "ask agent", definition = "Question for the watching agent session. The agent answers in the thread; no code changes." },
+```
+
+The agent runs `review watch`. It prints one JSON line for each thread that has
+an `ask` comment and whose newest comment is not by the agent's author name,
+then keeps reading the session and prints threads that start waiting later. A
+thread is printed again when a new comment makes it wait again, such as a
+follow-up question under an answer.
+
+```bash
+tuicr review watch --session <path> --agent Claude      # keeps running
+tuicr review watch --session <path> --agent Claude --once   # print and exit
+```
+
+```json
+{"thread_id":"<id>","location":"src/main.rs:42","path":"src/main.rs","start_line":42,"end_line":42,"side":"new","comments":[{"id":"<id>","comment_type":"ask","author":"user","content":"Why is this cloned?", "...": "..."}]}
+```
+
+The agent answers with a reply. The reply takes the thread's file, line and
+side, so it needs no target flags (and refuses `--target-file` and `--input`):
+
+```bash
+tuicr review add --session <path> --reply-to <thread_id> --type reply \
+  --username Claude "Because parse() takes ownership."
+```
+
+`--type` on `watch` names the question type (default `ask`); `--interval-ms`
+sets how often the session is read (default 2000). Replies show `reply_to` in
+`tuicr review comments`.
+
+### Clearing questions and answers
+
+`tuicr review clearc --type ask --type reply` (or `:clearc ask reply` in the
+TUI) deletes the comments of those types. A thread whose first comment is
+deleted goes with all its replies, so an `ask` thread disappears entirely, and a
+normal comment with an `ask` question under it stays without its replies.
+`clearc` with no `--type` clears every comment, as before.
+
 ## JSON Input
 
 For machine input, pass a JSON payload with `--input`. The value can be literal

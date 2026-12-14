@@ -250,7 +250,7 @@ fn body_summary_label(app: &App, moved_count: usize) -> String {
         .session
         .review_comments
         .iter()
-        .filter(|c| !c.is_locked())
+        .filter(|c| !c.is_locked() && crate::model::thread::is_shared(c))
         .count();
     match (review_level, moved_count) {
         (0, 0) => "empty".to_string(),

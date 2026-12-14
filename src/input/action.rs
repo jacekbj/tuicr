@@ -61,6 +61,8 @@ pub enum Action {
     EditComment,
     /// Edit the comment at cursor with the text cursor at end (vim `A`).
     EditCommentAtEnd,
+    /// Reply in the local thread of the comment at cursor (`a`).
+    ReplyComment,
     AddReviewComment,
     /// Delete the comment under the cursor (`dd`).
     DeleteComment,
@@ -458,6 +460,7 @@ pub const ACTIONS: &[ActionSpec] = &[
     spec(A::AddFileComment, "comment-file", Ignore, "Comment on the file"),
     spec(A::AddReviewComment, "comment-review", Ignore, "Comment on the whole review"),
     spec(A::EditComment, "edit-comment", Ignore, "Edit the comment at cursor"),
+    spec(A::ReplyComment, "reply-comment", Ignore, "Reply in the thread of the comment at cursor"),
     spec(A::EditCommentAtEnd, "edit-comment-at-end", Ignore, "Edit the comment at cursor, text cursor at end"),
     spec(A::DeleteComment, "delete-comment", Ignore, "Delete the comment at cursor"),
     spec(A::EditFile, "edit-file", Ignore, "Open the focused file in $EDITOR").cmd(&["edit"]),

@@ -286,6 +286,45 @@ comments in later reads. Remove a misplaced comment with
 `tuicr review delete --session <slug> --comment-id <id>`, then add it on a
 line the diff shows.
 
+## Answer The Reviewer's Questions
+
+Use this when the user asks you to watch a review for their questions ("watch
+tuicr for ask comments"). The user writes a comment of type `ask` in tuicr; you
+answer it in a reply under that comment, in the same thread. Answering is the
+whole job: do not edit files, run fixes, or change the review because of an
+`ask` comment, even when the question suggests a change. Code changes are a
+separate, explicit request.
+
+1. Find the session as in "Attach To A Session" and use its JSON `path` as
+   `--session`.
+2. Run the watcher with the Monitor tool (or another way to stream lines from a
+   long-running command), with `--agent` set to the name you reply under:
+
+   ```bash
+   tuicr review watch --session <path> --agent Claude
+   ```
+
+   Each line is one thread waiting for you: `thread_id`, the spot
+   (`location`, `path`, `start_line`, `end_line`, `side`), and `comments`, the
+   whole thread in order. The last comment is the newest question; earlier ones
+   are the conversation so far.
+3. Read the code at that spot (the file, the diff, whatever answers the
+   question), then reply:
+
+   ```bash
+   tuicr review add --session <path> --reply-to <thread_id> --type reply \
+     --username Claude "Your answer."
+   ```
+
+   Use the same `--username` as `--agent`, or the watcher reports the thread
+   again. Pass `--type reply` only when `comment_types` defines `reply`;
+   otherwise omit `--type`. Keep answers short; they are read in a comment box.
+4. Keep watching. A follow-up reply from the user brings the thread back as a
+   new line.
+
+The user removes answered threads with `:clearc ask reply`. Do not delete
+comments yourself.
+
 ## Comment On A Pull Request Without The TUI
 
 When the workflow allows agent comments on a PR that nobody has opened in

@@ -677,6 +677,26 @@ pub fn format_comment_lines(
     result
 }
 
+/// Mark the box of a local reply: its top border starts `├─↳ ` instead of
+/// `├── ` or `╭── `, the same width, so the box keeps its height and row
+/// count. Boxes of comments that start a thread are returned unchanged.
+pub fn mark_reply(
+    comment: &crate::model::Comment,
+    mut lines: Vec<Line<'static>>,
+) -> Vec<Line<'static>> {
+    if comment.reply_to.is_none() {
+        return lines;
+    }
+    if let Some(span) = lines.first_mut().and_then(|line| line.spans.first_mut()) {
+        let content = span
+            .content
+            .replacen("├── ", "├─↳ ", 1)
+            .replacen("╭── ", "├─↳ ", 1);
+        span.content = content.into();
+    }
+    lines
+}
+
 pub fn render_confirm_dialog(frame: &mut Frame, app: &App, message: &str) {
     let theme = &app.theme;
     let area = centered_rect(50, 20, frame.area());

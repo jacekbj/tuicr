@@ -193,6 +193,7 @@ pub const DEFAULT_BINDINGS: &[Binding] = &[
     B::new(K::Normal, "<*-C>", A::AddFileComment),
     B::new(K::Normal, "i", A::EditComment),
     B::new(K::Normal, "<*-A>", A::EditCommentAtEnd),
+    B::new(K::Normal, "a", A::ReplyComment),
     B::new(K::Normal, "dd", A::DeleteComment),
     B::new(K::Normal, "<*-v>", A::EnterVisualMode),
     B::new(K::Normal, "<*-V>", A::EnterVisualMode),

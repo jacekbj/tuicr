@@ -1516,6 +1516,7 @@ pub(super) fn append_review_comments_section<'a>(
                 comment_width,
                 (comment.author != app.username).then_some(comment.author.as_str()),
             );
+            let rows = comment_panel::mark_reply(comment, rows);
             push_with_indicator(lines, line_idx, current_line_idx, &app.theme, rows);
         }
     }
@@ -1665,6 +1666,7 @@ pub(super) fn append_file_preamble<'a>(
                     comment_width,
                     (comment.author != app.username).then_some(comment.author.as_str()),
                 );
+                let rows = comment_panel::mark_reply(comment, rows);
                 push_with_indicator(lines, line_idx, current_line_idx, &app.theme, rows);
             }
         }

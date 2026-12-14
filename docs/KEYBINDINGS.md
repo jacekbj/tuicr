@@ -216,9 +216,10 @@ Remote rows the reviewer has not seen yet end in `new` ([GITHUB.md](GITHUB.md#ne
 | `<leader>c` | Add review comment |
 | `v` / `V` | Enter visual mode for range comments |
 | Paste | Start a line comment on the cursor line holding the pasted text (diff focused) |
-| `dd` | Delete comment at cursor; on your own Gerrit draft, asks to confirm and deletes it from Gerrit |
+| `dd` | Delete comment at cursor (a thread's first comment takes its replies with it); on your own Gerrit draft, asks to confirm and deletes it from Gerrit |
 | `i` | Edit comment at cursor (vim: text cursor at start) |
 | `A` | Edit comment at cursor with text cursor at end (vim mode only) |
+| `a` | Reply in the thread of the local comment at cursor; replies are drawn under the thread with `├─↳` (see [REVIEW_CLI.md](REVIEW_CLI.md#threads-and-questions-for-an-agent)) |
 | `e` | Open focused file in `$EDITOR` |
 | `<leader>v` | Open focused file in `$EDITOR` in a Zellij pane to the right |
 | `<leader>x` | Open focused file in `$EDITOR` in a Zellij pane below |
@@ -404,6 +405,7 @@ In command mode,
 | `:set minimal!` | Toggle minimal UI |
 | `:clear` | Clear all comments and reviewed marks |
 | `:clearc` | Clear comments without clearing reviewed marks |
+| `:clearc <type>...` | Clear only comments of these types (with the replies of those that start a thread), e.g. `:clearc ask reply` |
 | `:help` (`:h`) | Open the help screen |
 | `:messages` | Open full details for the current error, or for a warning marked `[:messages]` |
 | `:version` | Show tuicr version |

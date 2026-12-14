@@ -108,6 +108,43 @@ impl ReviewStore {
         Ok(removed)
     }
 
+    /// Add a reply to the thread of the comment with `parent_id`. Returns the
+    /// saved session with the reply.
+    pub fn add_reply(
+        &self,
+        session_ref: &SessionRef,
+        parent_id: &str,
+        content: &str,
+        comment_type: CommentType,
+        author: &str,
+    ) -> Result<(ReviewSession, Comment)> {
+        let reviews_dir = self.reviews_dir()?;
+        storage::update_session_in_dir(session_ref.path(), &reviews_dir, |session| {
+            crate::model::thread::add_reply_to_session(
+                session,
+                parent_id,
+                content,
+                comment_type,
+                author,
+            )
+        })
+    }
+
+    /// Delete the comments of these types from a persisted session, with the
+    /// replies of those that start a thread.
+    pub fn clear_comment_types(
+        &self,
+        session_ref: &SessionRef,
+        types: &[CommentType],
+    ) -> Result<usize> {
+        let reviews_dir = self.reviews_dir()?;
+        let (_session, cleared) =
+            storage::update_session_in_dir(session_ref.path(), &reviews_dir, |session| {
+                Ok(crate::model::thread::clear_comment_types(session, types))
+            })?;
+        Ok(cleared)
+    }
+
     /// Clear comments from a persisted session.
     pub fn clear_comments(
         &self,

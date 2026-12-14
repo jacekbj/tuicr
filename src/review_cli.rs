@@ -30,6 +30,25 @@ fn run_with_writer(command: ReviewCommand, out: &mut impl Write) -> Result<()> {
     match command {
         ReviewCommand::List { repo, all } => list_sessions(&repo, all, out),
         ReviewCommand::Open { target, repo } => open_pr_session(&target, &repo, out),
+        // Clap rejects --reply-to with --input or --target-file, and --line,
+        // --end-line need --target-file, so only --side can be left over.
+        ReviewCommand::Add {
+            session,
+            repo,
+            comment_type,
+            username,
+            reply_to: Some(parent_id),
+            content,
+            ..
+        } => add_reply(
+            &session,
+            &repo,
+            &parent_id,
+            &comment_type,
+            username,
+            content.unwrap_or_default(),
+            out,
+        ),
         ReviewCommand::Add {
             session,
             input,
@@ -40,6 +59,7 @@ fn run_with_writer(command: ReviewCommand, out: &mut impl Write) -> Result<()> {
             end_line,
             side,
             username,
+            reply_to: None,
             content,
         } => add_comment(
             &session,
@@ -62,9 +82,33 @@ fn run_with_writer(command: ReviewCommand, out: &mut impl Write) -> Result<()> {
             comment_id,
             repo,
         } => delete_comment(&session, &repo, &comment_id, out),
-        ReviewCommand::Clearc { session, repo } => {
-            clear_comments(&session, &repo, ClearScope::CommentsOnly, out)
+        ReviewCommand::Clearc {
+            session,
+            repo,
+            types,
+        } => {
+            if types.is_empty() {
+                clear_comments(&session, &repo, ClearScope::CommentsOnly, out)
+            } else {
+                clear_comment_types(&session, &repo, &types, out)
+            }
         }
+        ReviewCommand::Watch {
+            session,
+            repo,
+            ask_type,
+            agent,
+            interval_ms,
+            once,
+        } => watch_threads(
+            &session,
+            &repo,
+            &CommentType::from_id(&ask_type),
+            &agent,
+            std::time::Duration::from_millis(interval_ms),
+            once,
+            out,
+        ),
         ReviewCommand::Clear { session, repo } => {
             clear_comments(&session, &repo, ClearScope::CommentsAndReviewed, out)
         }
@@ -692,6 +736,157 @@ fn collect_comments(session: &ReviewSession) -> Vec<CommentOutput> {
     comments
 }
 
+/// `tuicr review add --reply-to`: add a reply to the thread of `parent_id`.
+fn add_reply(
+    session: &str,
+    repo: &Path,
+    parent_id: &str,
+    comment_type: &str,
+    username: Option<String>,
+    content: String,
+    out: &mut impl Write,
+) -> Result<()> {
+    let store = ReviewStore::new();
+    let session_ref = resolve_session_ref(&store, repo, session)?;
+    let comment_type = CommentType::from_id(comment_type);
+    let config = config::load_config()
+        .ok()
+        .and_then(|outcome| outcome.config);
+    if let Some(warning) = unknown_comment_type_warning(&comment_type, config.as_ref()) {
+        eprintln!("{warning}");
+    }
+    let author = resolve_cli_author(username, config.as_ref());
+    let (session, reply) =
+        store.add_reply(&session_ref, parent_id, &content, comment_type, &author)?;
+    let output = collect_comments(&session)
+        .into_iter()
+        .find(|c| c.id == reply.id)
+        .ok_or_else(|| TuicrError::InvalidInput("reply was not saved".to_string()))?;
+    serde_json::to_writer_pretty(&mut *out, &output)?;
+    writeln!(out)?;
+    Ok(())
+}
+
+/// `tuicr review clearc --type <TYPE>...`: delete the comments of these
+/// types, with the replies of those that start a thread.
+fn clear_comment_types(
+    session: &str,
+    repo: &Path,
+    types: &[String],
+    out: &mut impl Write,
+) -> Result<()> {
+    let store = ReviewStore::new();
+    let session_ref = resolve_session_ref(&store, repo, session)?;
+    let types: Vec<CommentType> = types.iter().map(|id| CommentType::from_id(id)).collect();
+    let cleared = store.clear_comment_types(&session_ref, &types)?;
+    storage::delete_session_if_empty_and_inactive(session_ref.path())?;
+    serde_json::to_writer_pretty(&mut *out, &serde_json::json!({ "cleared": cleared }))?;
+    writeln!(out)?;
+    Ok(())
+}
+
+/// One thread waiting for the agent, as `tuicr review watch` prints it.
+#[derive(Debug, Serialize)]
+struct WaitingThreadOutput {
+    /// Id of the thread's first comment: pass it to `review add --reply-to`.
+    thread_id: String,
+    location: String,
+    path: Option<String>,
+    start_line: Option<u32>,
+    end_line: Option<u32>,
+    side: Option<&'static str>,
+    /// The thread's comments, first comment first.
+    comments: Vec<CommentOutput>,
+}
+
+fn waiting_thread_outputs(
+    session: &ReviewSession,
+    ask_type: &CommentType,
+    agent: &str,
+) -> Vec<WaitingThreadOutput> {
+    // `collect_comments` already knows how to describe each comment's spot.
+    let described = collect_comments(session);
+    crate::model::thread::threads_waiting_for(session, ask_type, agent)
+        .into_iter()
+        .filter_map(|thread| {
+            let comments: Vec<CommentOutput> = thread
+                .comments
+                .iter()
+                .filter_map(|c| described.iter().find(|d| d.id == c.id))
+                .map(|d| CommentOutput {
+                    id: d.id.clone(),
+                    location: d.location.clone(),
+                    path: d.path.clone(),
+                    start_line: d.start_line,
+                    end_line: d.end_line,
+                    side: d.side,
+                    comment_type: d.comment_type.clone(),
+                    author: d.author.clone(),
+                    lifecycle_state: d.lifecycle_state,
+                    created_at: d.created_at.clone(),
+                    content: d.content.clone(),
+                    reply_to: d.reply_to.clone(),
+                })
+                .collect();
+            let first = comments.first()?;
+            Some(WaitingThreadOutput {
+                thread_id: crate::model::thread::thread_root(thread.comments[0]).to_string(),
+                location: first.location.clone(),
+                path: first.path.clone(),
+                start_line: first.start_line,
+                end_line: first.end_line,
+                side: first.side,
+                comments,
+            })
+        })
+        .collect()
+}
+
+/// `tuicr review watch`: print every thread waiting for `agent` as one JSON
+/// line, then keep reading the session and print threads that start waiting
+/// later. A thread is printed again when a new comment makes it wait again.
+fn watch_threads(
+    session: &str,
+    repo: &Path,
+    ask_type: &CommentType,
+    agent: &str,
+    interval: std::time::Duration,
+    once: bool,
+    out: &mut impl Write,
+) -> Result<()> {
+    let store = ReviewStore::new();
+    let session_ref = resolve_session_ref(&store, repo, session)?;
+    // A thread is reported once per newest comment, so a follow-up question
+    // in an answered thread is reported again.
+    let mut reported: std::collections::HashSet<(String, String)> = Default::default();
+    loop {
+        // A save in progress can leave the file briefly unreadable; try again
+        // on the next tick rather than stopping the watch.
+        match store.get_review(&session_ref) {
+            Ok(session) => {
+                for thread in waiting_thread_outputs(&session, ask_type, agent) {
+                    let newest = thread
+                        .comments
+                        .last()
+                        .map(|c| c.id.clone())
+                        .unwrap_or_default();
+                    if reported.insert((thread.thread_id.clone(), newest)) {
+                        serde_json::to_writer(&mut *out, &thread)?;
+                        writeln!(out)?;
+                        out.flush()?;
+                    }
+                }
+            }
+            Err(e) if once => return Err(e),
+            Err(_) => {}
+        }
+        if once {
+            return Ok(());
+        }
+        std::thread::sleep(interval);
+    }
+}
+
 fn line_location(path: &str, start_line: u32, end_line: u32, side: Option<LineSide>) -> String {
     let line = if start_line == end_line {
         start_line.to_string()
@@ -805,6 +1000,10 @@ struct CommentOutput {
     lifecycle_state: &'static str,
     created_at: String,
     content: String,
+    /// First comment of the thread this comment replies to. Absent for a
+    /// comment that starts a thread.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reply_to: Option<String>,
 }
 
 impl CommentOutput {
@@ -855,6 +1054,7 @@ impl CommentOutput {
             lifecycle_state: lifecycle_id(comment.lifecycle_state),
             created_at: comment.created_at.to_rfc3339(),
             content: comment.content.clone(),
+            reply_to: comment.reply_to.clone(),
         }
     }
 }
@@ -1138,6 +1338,7 @@ mod tests {
             ("clearc", |session, _, repo| ReviewCommand::Clearc {
                 session,
                 repo,
+                types: Vec::new(),
             }),
             ("clear", |session, _, repo| ReviewCommand::Clear {
                 session,
@@ -1418,6 +1619,7 @@ mod tests {
                 end_line: None,
                 side: LineSideArg::New,
                 username: Some("agent".to_string()),
+                reply_to: None,
                 content: Some("agent note".to_string()),
             },
             &mut Vec::new(),

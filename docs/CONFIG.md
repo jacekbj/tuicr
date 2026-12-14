@@ -339,6 +339,13 @@ no warning is emitted.
 plus `None` — are available, and the first configured type becomes the default. Invalid entries are
 ignored with startup warnings; if every entry is invalid, tuicr falls back to `None` only.
 
+### The `ask` type
+
+A type with the id `ask` marks a question for an agent session that watches the
+review with `tuicr review watch`. Threads that start with an `ask` comment, and
+all replies, stay local: they are not submitted to the forge or exported. See
+[REVIEW_CLI.md](REVIEW_CLI.md#threads-and-questions-for-an-agent).
+
 ### Minimal example
 
 ```toml

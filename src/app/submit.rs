@@ -87,7 +87,10 @@ impl App {
                 continue;
             };
             for comment in &review.file_comments {
-                if comment.is_locked() || !self.comment_visible(comment) {
+                if comment.is_locked()
+                    || !self.comment_visible(comment)
+                    || !crate::model::thread::is_shared(comment)
+                {
                     continue;
                 }
                 total_local_drafts += 1;
@@ -101,7 +104,10 @@ impl App {
             keys.sort();
             for key in keys {
                 for comment in &review.line_comments[key] {
-                    if comment.is_locked() || !self.comment_visible(comment) {
+                    if comment.is_locked()
+                        || !self.comment_visible(comment)
+                        || !crate::model::thread::is_shared(comment)
+                    {
                         continue;
                     }
                     total_local_drafts += 1;
@@ -137,7 +143,10 @@ impl App {
                 .iter()
                 .chain(keys.into_iter().flat_map(|key| &review.line_comments[key]))
             {
-                if comment.is_locked() || !self.comment_visible(comment) {
+                if comment.is_locked()
+                    || !self.comment_visible(comment)
+                    || !crate::model::thread::is_shared(comment)
+                {
                     continue;
                 }
                 total_local_drafts += 1;
@@ -172,7 +181,11 @@ impl App {
         };
         if !bare_allowed
             && total_local_drafts == 0
-            && !self.session.review_comments.iter().any(|c| !c.is_locked())
+            && !self
+                .session
+                .review_comments
+                .iter()
+                .any(|c| !c.is_locked() && crate::model::thread::is_shared(c))
         {
             self.set_warning("Nothing to submit — no local-draft comments");
             return;
@@ -461,7 +474,7 @@ impl App {
             .session
             .review_comments
             .iter()
-            .filter(|c| !c.is_locked())
+            .filter(|c| !c.is_locked() && crate::model::thread::is_shared(c))
             .cloned()
             .collect();
         let ids = unlocked.iter().map(|c| c.id.clone()).collect();

@@ -7,6 +7,36 @@ don't conflict with it.
 
 Each entry says what changed, how to use it, and where it landed.
 
+## 2026-12-11: Local comment threads and questions for an agent
+
+On branch `feat/agent-threads`.
+
+- Local comments can have replies. `a` on a local comment opens a reply in its
+  thread; the reply is stored right after the thread's last comment and drawn
+  with `├─↳` in its box's top border. Threads are one level deep (a reply to a
+  reply joins the same thread) and a line can hold several. `dd` on a thread's
+  first comment deletes its replies too. New optional comment field
+  `reply_to`, omitted from session JSON when unset.
+- A comment of type `ask` is a question for an agent session that watches the
+  review. `tuicr review watch --session <s> --agent <name> [--type ask]
+  [--once] [--interval-ms N]` prints one JSON line per thread that has an
+  `ask` comment and whose newest comment is not by `<name>`, and keeps
+  watching. The agent answers with `tuicr review add --reply-to <thread_id>`.
+- Replies and threads that start with an `ask` comment are never submitted to
+  the forge and are left out of the clipboard export.
+- `:clearc <type>...` and `tuicr review clearc --type <type>` delete only
+  comments of those types, with the replies of those that start a thread.
+  `review comments` reports `reply_to`.
+- Additive: a session without replies or `ask` comments behaves as before.
+- Not done: the watcher prints no diff lines around the comment (the agent
+  reads the file itself); `dd` on a thread's first comment does not ask
+  before deleting its replies; replies keep their place after a submit prunes
+  their submitted first comment, and then show as a thread of their own.
+- Docs: `docs/REVIEW_CLI.md` (new section), `docs/CONFIG.md`,
+  `docs/KEYBINDINGS.md`, `docs/CLI.md`, `skills/tuicr/SKILL.md`. Tests: unit
+  tests in `src/model/thread.rs`; e2e
+  `comments/thread_reply_and_ask_agent`.
+
 ## 2026-12-08: `tuicr review open` creates a PR session without the TUI
 
 Merged into `main` directly, without a PR.

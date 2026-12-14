@@ -458,7 +458,9 @@ pub(super) fn render_unified_diff(frame: &mut Frame, app: &mut App, area: Rect) 
                                                 (comment.author != app.username)
                                                     .then_some(comment.author.as_str()),
                                             );
-                                            for mut comment_line in comment_lines {
+                                            for mut comment_line in
+                                                comment_panel::mark_reply(comment, comment_lines)
+                                            {
                                                 let is_current = line_idx == current_line_idx;
                                                 let indicator =
                                                     if is_current { "▶" } else { " " };
@@ -645,7 +647,9 @@ pub(super) fn render_unified_diff(frame: &mut Frame, app: &mut App, area: Rect) 
                                                 (comment.author != app.username)
                                                     .then_some(comment.author.as_str()),
                                             );
-                                            for mut comment_line in comment_lines {
+                                            for mut comment_line in
+                                                comment_panel::mark_reply(comment, comment_lines)
+                                            {
                                                 let indicator =
                                                     cursor_indicator(line_idx, current_line_idx);
                                                 comment_line.spans.insert(

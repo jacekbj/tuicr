@@ -192,6 +192,12 @@ pub struct Comment {
     /// comments are always shown.
     #[serde(default)]
     pub commit_id: Option<String>,
+    /// Id of the first comment of the local thread this comment replies to.
+    /// `None` for a comment that starts a thread (every comment before
+    /// threads existed). Replies always point at the first comment, so a
+    /// thread is one level deep. Omitted from session JSON when `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_to: Option<String>,
 }
 
 impl Comment {
@@ -209,6 +215,7 @@ impl Comment {
             remote_review_id: None,
             remote_comment_id: None,
             commit_id: None,
+            reply_to: None,
         }
     }
 
@@ -232,6 +239,7 @@ impl Comment {
             remote_review_id: None,
             remote_comment_id: None,
             commit_id: None,
+            reply_to: None,
         }
     }
 

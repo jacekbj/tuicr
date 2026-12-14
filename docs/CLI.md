@@ -22,6 +22,7 @@ Related references: [CONFIG.md](CONFIG.md) for the config file and themes,
 | `tuicr review comments` (`tuicr review get`) | Print a session's comments |
 | `tuicr review delete` | Delete one local draft comment (`--comment-id <ID>`) |
 | `tuicr review clearc` | Clear every comment in a session, keeping review marks |
+| `tuicr review watch` | Print each local thread that asks an agent a question and waits for its answer, one JSON line each |
 | `tuicr review clear` | Clear every comment and review mark in a session |
 | `tuicr update [VERSION]` | Update the installed binary |
 
