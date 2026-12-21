@@ -7,6 +7,21 @@ don't conflict with it.
 
 Each entry says what changed, how to use it, and where it landed.
 
+## 2026-12-21: Fix: replies from outside stay in their thread
+
+On branch `feat/local-comment-seen` (fixes the local threads below).
+
+- A reply added outside the TUI (`tuicr review add --reply-to`, such as an
+  agent's answer) now shows right under its thread. Before, the TUI appended
+  it to the end of its list, so in the `Review Comments` section it showed
+  under whichever general comment came last, and the TUI's next save wrote
+  that order to disk. An external edit of a comment now keeps it where it is
+  instead of moving it to the end.
+- Sessions saved in the wrong order are fixed when they load: each reply moves
+  right after the first comment of its thread, and threads keep their order.
+  A reply whose first comment is gone stays where it is.
+- Tested by `e2e/scenarios/comments/review_level_thread_order.py`.
+
 ## 2026-12-21: Review guide: an agent orders the hunks, tuicr walks them
 
 On branch `feat/local-comment-seen` (builds on the agent marks below).

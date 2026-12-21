@@ -65,6 +65,62 @@ pub fn insert_reply(comments: &mut Vec<Comment>, reply: Comment) {
     comments.insert(end, reply);
 }
 
+/// Move every reply right after its thread's first comment, keeping the order
+/// of threads and of replies within a thread. A reply whose first comment is
+/// not in `comments` stays where it is. Returns whether anything moved.
+///
+/// Repairs lists saved before external merges kept threads together.
+pub fn group_threads(comments: &mut Vec<Comment>) -> bool {
+    let order: Vec<usize> = {
+        let roots: std::collections::HashSet<&str> = comments
+            .iter()
+            .filter(|c| c.reply_to.is_none())
+            .map(|c| c.id.as_str())
+            .collect();
+        let mut order = Vec::with_capacity(comments.len());
+        for (idx, comment) in comments.iter().enumerate() {
+            match comment.reply_to.as_deref() {
+                // Placed after its first comment.
+                Some(root) if roots.contains(root) => {}
+                Some(_) => order.push(idx),
+                None => {
+                    order.push(idx);
+                    order.extend(
+                        comments
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, c)| c.reply_to.as_deref() == Some(comment.id.as_str()))
+                            .map(|(reply_idx, _)| reply_idx),
+                    );
+                }
+            }
+        }
+        order
+    };
+    if order.iter().copied().eq(0..comments.len()) {
+        return false;
+    }
+    let mut slots: Vec<Option<Comment>> = std::mem::take(comments).into_iter().map(Some).collect();
+    *comments = order
+        .into_iter()
+        .filter_map(|idx| slots[idx].take())
+        .collect();
+    true
+}
+
+/// [`group_threads`] on every comment list of the session. Returns how many
+/// lists changed.
+pub fn group_session_threads(session: &mut ReviewSession) -> usize {
+    let mut changed = usize::from(group_threads(&mut session.review_comments));
+    for review in session.files.values_mut() {
+        changed += usize::from(group_threads(&mut review.file_comments));
+        for comments in review.line_comments.values_mut() {
+            changed += usize::from(group_threads(comments));
+        }
+    }
+    changed
+}
+
 /// Remove the comment with `id` and, when it starts a thread, its replies.
 /// Returns the number of comments removed.
 pub fn remove_with_replies(comments: &mut Vec<Comment>, id: &str) -> usize {
@@ -370,6 +426,27 @@ mod tests {
 
     fn line(session: &ReviewSession) -> &Vec<Comment> {
         &session.files[Path::new("src/lib.rs")].line_comments[&10]
+    }
+
+    #[test]
+    fn group_threads_moves_replies_under_their_first_comment() {
+        let first = comment("first", CommentType::None, "user");
+        let second = comment("second", CommentType::None, "user");
+        let mut answer = comment("answer", custom("reply"), "Claude");
+        answer.reply_to = Some(first.id.clone());
+        let mut follow_up = comment("follow up", custom("reply"), "user");
+        follow_up.reply_to = Some(first.id.clone());
+        let mut orphan = comment("orphan", custom("reply"), "Claude");
+        orphan.reply_to = Some("gone".to_string());
+        let mut comments = vec![first, orphan, second, answer, follow_up];
+
+        assert!(group_threads(&mut comments));
+        let contents: Vec<&str> = comments.iter().map(|c| c.content.as_str()).collect();
+        assert_eq!(
+            contents,
+            ["first", "answer", "follow up", "orphan", "second"]
+        );
+        assert!(!group_threads(&mut comments), "grouped list changed again");
     }
 
     #[test]

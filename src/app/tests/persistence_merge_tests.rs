@@ -174,3 +174,59 @@ fn should_merge_an_external_hunk_mark_and_keep_a_local_one() {
 
     assert_eq!(main_hunks(&current), vec!["external", "local"]);
 }
+
+fn review_comment_ids(session: &ReviewSession) -> Vec<String> {
+    session
+        .review_comments
+        .iter()
+        .map(|comment| comment.id.clone())
+        .collect()
+}
+
+#[test]
+fn should_place_an_external_reply_under_its_review_level_thread() {
+    // given — two review-level threads; an agent replies to the first one
+    let mut base = test_session();
+    base.review_comments.push(comment("question", "why?"));
+    base.review_comments.push(comment("later", "another note"));
+    let mut current = base.clone();
+    let mut latest = base.clone();
+    let mut reply = comment("answer", "because");
+    reply.reply_to = Some("question".to_string());
+    crate::model::thread::insert_reply(&mut latest.review_comments, reply);
+
+    // when
+    let changed = App::merge_external_session_changes(&mut current, &base, &latest);
+
+    // then — the reply follows its thread's first comment, not the later note
+    assert_eq!(changed, 1);
+    assert_eq!(
+        review_comment_ids(&current),
+        vec!["question", "answer", "later"]
+    );
+}
+
+#[test]
+fn should_keep_an_externally_edited_comment_in_place() {
+    // given — a thread followed by another comment; the first comment changes
+    let mut base = test_session();
+    base.review_comments.push(comment("question", "why?"));
+    let mut reply = comment("answer", "because");
+    reply.reply_to = Some("question".to_string());
+    base.review_comments.push(reply);
+    base.review_comments.push(comment("later", "another note"));
+    let mut current = base.clone();
+    let mut latest = base.clone();
+    latest.review_comments[0].content = "why, exactly?".to_string();
+
+    // when
+    let changed = App::merge_external_session_changes(&mut current, &base, &latest);
+
+    // then
+    assert_eq!(changed, 1);
+    assert_eq!(
+        review_comment_ids(&current),
+        vec!["question", "answer", "later"]
+    );
+    assert_eq!(current.review_comments[0].content, "why, exactly?");
+}

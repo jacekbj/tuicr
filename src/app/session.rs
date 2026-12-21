@@ -686,26 +686,41 @@ impl App {
         comments
     }
 
+    /// Put `stored` into the session: an edit of a comment already in the
+    /// same list replaces it in place, and a new comment goes after the last
+    /// comment of its thread (a comment that starts a thread goes at the end),
+    /// so threads render together.
     fn upsert_stored_comment(session: &mut ReviewSession, stored: StoredComment) {
-        Self::remove_stored_comment(session, &stored.comment.id);
-        match stored.location {
-            StoredCommentLocation::Review => {
-                session.review_comments.push(stored.comment);
-            }
+        let StoredComment { location, comment } = stored;
+        let existing = match &location {
+            StoredCommentLocation::Review => Some(&mut session.review_comments),
             StoredCommentLocation::File { path } => {
-                if let Some(review) = session.files.get_mut(&path) {
-                    review.file_comments.push(stored.comment);
-                }
+                session.files.get_mut(path).map(|r| &mut r.file_comments)
             }
-            StoredCommentLocation::Line { path, line } => {
-                if let Some(review) = session.files.get_mut(&path) {
-                    review
-                        .line_comments
-                        .entry(line)
-                        .or_default()
-                        .push(stored.comment);
-                }
+            StoredCommentLocation::Line { path, line } => session
+                .files
+                .get_mut(path)
+                .and_then(|r| r.line_comments.get_mut(line)),
+        }
+        .and_then(|comments| comments.iter_mut().find(|c| c.id == comment.id));
+        if let Some(slot) = existing {
+            *slot = comment;
+            return;
+        }
+
+        Self::remove_stored_comment(session, &comment.id);
+        let comments = match location {
+            StoredCommentLocation::Review => Some(&mut session.review_comments),
+            StoredCommentLocation::File { path } => {
+                session.files.get_mut(&path).map(|r| &mut r.file_comments)
             }
+            StoredCommentLocation::Line { path, line } => session
+                .files
+                .get_mut(&path)
+                .map(|r| r.line_comments.entry(line).or_default()),
+        };
+        if let Some(comments) = comments {
+            crate::model::thread::insert_reply(comments, comment);
         }
     }
 
