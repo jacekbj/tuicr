@@ -7,6 +7,19 @@ don't conflict with it.
 
 Each entry says what changed, how to use it, and where it landed.
 
+## 2026-12-21: Help: a section for the review guide keys
+
+On branch `feat/local-comment-seen` (follows the review guide below).
+
+- The help popup (`?`) has a `Review Guide (an agent's reading order)` section
+  right after `Navigation`: `t` / `T`, `<leader>g`, `:guide` and the popup's
+  own keys (`j`/`k`, `Enter`, `Esc`/`q`). The `t` / `T` and `<leader>g` rows
+  moved out of `Navigation` and the `:guide` row out of `Commands`, so each is
+  listed once. A `help_pinned` entry that names one of them under its old
+  section now warns that it matches no row; without a `section` it still works.
+- Tested by `should_list_the_guide_keys_once_in_their_own_section` in
+  `src/ui/help_popup.rs`.
+
 ## 2026-12-21: Fix: replies from outside stay in their thread
 
 On branch `feat/local-comment-seen` (fixes the local threads below).

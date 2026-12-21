@@ -221,13 +221,6 @@ pub(crate) fn help_lines(
         ]),
         Line::from(vec![
             Span::styled(
-                "  t/T       ",
-                Style::default().add_modifier(Modifier::BOLD),
-            ),
-            Span::raw("Jump to next/prev unreviewed hunk in the review guide's order"),
-        ]),
-        Line::from(vec![
-            Span::styled(
                 "  m/M       ",
                 Style::default().add_modifier(Modifier::BOLD),
             ),
@@ -326,13 +319,6 @@ pub(crate) fn help_lines(
         ]),
         Line::from(vec![
             Span::styled(
-                format!("  {leader}g        "),
-                Style::default().add_modifier(Modifier::BOLD),
-            ),
-            Span::raw("Open the review guide (also `:guide`)"),
-        ]),
-        Line::from(vec![
-            Span::styled(
                 format!("  {leader}n        "),
                 Style::default().add_modifier(Modifier::BOLD),
             ),
@@ -344,6 +330,54 @@ pub(crate) fn help_lines(
                 Style::default().add_modifier(Modifier::BOLD),
             ),
             Span::raw("Scroll diff left/right (or ←/→)"),
+        ]),
+        Line::from(""),
+        Line::from(Span::styled(
+            "Review Guide (an agent's reading order)",
+            Style::default().add_modifier(Modifier::BOLD | Modifier::UNDERLINED),
+        )),
+        Line::from(""),
+        Line::from(vec![
+            Span::styled(
+                "  t/T       ",
+                Style::default().add_modifier(Modifier::BOLD),
+            ),
+            Span::raw("Jump to next/prev unreviewed guide hunk, in the guide's order across files"),
+        ]),
+        Line::from(vec![
+            Span::styled(
+                format!("  {leader}g        "),
+                Style::default().add_modifier(Modifier::BOLD),
+            ),
+            Span::raw("Open the guide popup (also `:guide`)"),
+        ]),
+        Line::from(vec![
+            Span::styled(
+                "  :guide    ",
+                Style::default().add_modifier(Modifier::BOLD),
+            ),
+            Span::raw("Overview, one row per stop with its progress, and the selected stop's note"),
+        ]),
+        Line::from(vec![
+            Span::styled(
+                "  j/k       ",
+                Style::default().add_modifier(Modifier::BOLD),
+            ),
+            Span::raw("In the popup: select a stop"),
+        ]),
+        Line::from(vec![
+            Span::styled(
+                "  Enter     ",
+                Style::default().add_modifier(Modifier::BOLD),
+            ),
+            Span::raw("In the popup: jump to the stop's first unreviewed hunk"),
+        ]),
+        Line::from(vec![
+            Span::styled(
+                "  Esc/q     ",
+                Style::default().add_modifier(Modifier::BOLD),
+            ),
+            Span::raw("In the popup: close it"),
         ]),
         Line::from(""),
         Line::from(Span::styled(
@@ -999,13 +1033,6 @@ pub(crate) fn help_lines(
             Span::raw(
                 "Hunks agents marked reviewed, in batches; Enter jumps, x unmarks, j/k select",
             ),
-        ]),
-        Line::from(vec![
-            Span::styled(
-                "  :guide    ",
-                Style::default().add_modifier(Modifier::BOLD),
-            ),
-            Span::raw("The review guide's stops in order, with notes; Enter jumps, j/k select"),
         ]),
         Line::from(vec![
             Span::styled(
@@ -1722,6 +1749,36 @@ mod tests {
         // and the rest is the unpinned help, line for line
         let unpinned = unpinned_help(&app);
         assert_eq!(&lines[8..], unpinned.as_slice());
+    }
+
+    #[test]
+    fn should_list_the_guide_keys_once_in_their_own_section() {
+        // given the unpinned help
+        let app = help_app();
+        let lines = unpinned_help(&app);
+        let leader = leader_display(app.leader_key);
+
+        // when the rows of the guide keys are looked up
+        let find = |prefix: &str| -> Vec<usize> {
+            lines
+                .iter()
+                .enumerate()
+                .filter(|(_, line)| line_text(line).trim_start().starts_with(prefix))
+                .map(|(index, _)| index)
+                .collect()
+        };
+        let walk = find("t/T");
+        let open = find(&format!("{leader}g "));
+        let command = find(":guide");
+
+        // then each is listed once, all under the Review Guide section
+        for hits in [&walk, &open, &command] {
+            assert_eq!(hits.len(), 1, "{hits:?}");
+            assert_eq!(
+                section_of(&lines, hits[0]),
+                "Review Guide (an agent's reading order)"
+            );
+        }
     }
 
     #[test]
