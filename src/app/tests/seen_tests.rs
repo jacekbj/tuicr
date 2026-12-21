@@ -109,7 +109,7 @@ fn should_toggle_the_thread_at_the_cursor_with_s() {
 }
 
 #[test]
-fn should_warn_when_the_cursor_is_not_on_a_remote_comment() {
+fn should_warn_when_the_cursor_is_not_on_a_comment() {
     let mut app = pr_app_with_every_comment();
     app.diff_state.cursor_line = app
         .line_annotations
@@ -123,7 +123,7 @@ fn should_warn_when_the_cursor_is_not_on_a_remote_comment() {
     assert!(
         app.message
             .as_ref()
-            .is_some_and(|m| m.content.contains("remote comment"))
+            .is_some_and(|m| m.content.contains("comment to mark it seen"))
     );
 }
 
@@ -277,7 +277,7 @@ fn should_drop_an_entry_from_the_new_scope_once_marked_seen() {
 }
 
 #[test]
-fn should_refuse_to_mark_a_local_comment_seen_in_the_summary() {
+fn should_leave_the_reviewers_own_comment_unmarked_in_the_summary() {
     let mut app = pr_app_with_every_comment();
     open_summary(&mut app, SummaryScope::All);
     select_target(&mut app, "review");
@@ -288,7 +288,7 @@ fn should_refuse_to_mark_a_local_comment_seen_in_the_summary() {
 }
 
 #[test]
-fn should_cycle_the_summary_through_pending_all_and_new_in_pr_mode() {
+fn should_cycle_the_summary_through_pending_all_and_new() {
     let mut app = pr_app();
     app.enter_summary_mode();
     assert_eq!(app.summary_state.scope, SummaryScope::Pending);

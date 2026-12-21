@@ -1269,7 +1269,7 @@ impl App {
             height +=
                 crate::forge::remote_comments::summary_display_lines(summary, &self.remote_display);
         }
-        for comment in &self.session.review_comments {
+        for comment in self.session.review_comments.iter().filter(|c| !c.dismissed) {
             height += Self::comment_display_lines(comment, self.diff_state.viewport_width);
         }
         // Review-level remote threads (line: None) — must mirror the filter

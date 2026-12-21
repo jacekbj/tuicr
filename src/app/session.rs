@@ -224,6 +224,7 @@ impl App {
         let cached = self.session_path.clone();
         let current = self.session.clone();
         let base = self.persisted_session_snapshot.clone();
+        let marks_before = self.agent_marks_snapshot();
         let (path, saved, _changed) = crate::persistence::storage::save_session_by_identity(
             &identity,
             cached.as_deref(),
@@ -238,7 +239,7 @@ impl App {
         )?;
         self.mark_session_saved(path.clone(), saved)?;
         self.mark_current_session_active_at(&path);
-        self.rebuild_annotations();
+        self.rebuild_after_external_merge(&marks_before);
         Ok(path)
     }
 
@@ -415,6 +416,7 @@ impl App {
 
         let latest = crate::persistence::storage::load_session(&path)?;
         let before_count = Self::comment_count(&self.session);
+        let marks_before = self.agent_marks_snapshot();
         let changed = Self::merge_external_session_changes(
             &mut self.session,
             &self.persisted_session_snapshot,
@@ -422,7 +424,7 @@ impl App {
         );
         self.observe_persisted_session(Some(path), Some(state), || Ok(latest))?;
         if changed > 0 {
-            self.rebuild_annotations();
+            self.rebuild_after_external_merge(&marks_before);
         }
         let after_count = Self::comment_count(&self.session);
         Ok(PersistedReload {
@@ -484,6 +486,50 @@ impl App {
         changed
     }
 
+    /// Three-way merge of a file's agent hunk marks, per hunk key: take the
+    /// other session's mark (or its removal) where it changed since `base`
+    /// and this session did not change that key too. A key the reviewer
+    /// marked here with `R` stays theirs. Returns the marks changed in place;
+    /// a mark that comes or goes with its key in `reviewed_hunks` is counted
+    /// by the merge of that set.
+    fn merge_agent_hunk_marks(
+        current: &mut FileReview,
+        base: Option<&FileReview>,
+        latest: &FileReview,
+    ) -> usize {
+        let mut changed = 0;
+        let empty = std::collections::BTreeMap::new();
+        let base_marks = base.map_or(&empty, |review| &review.agent_hunk_marks);
+        let keys: std::collections::BTreeSet<&String> = base_marks
+            .keys()
+            .chain(latest.agent_hunk_marks.keys())
+            .collect();
+        for key in keys {
+            let base_mark = base_marks.get(key);
+            let latest_mark = latest.agent_hunk_marks.get(key);
+            if latest_mark == base_mark || current.agent_hunk_marks.get(key) != base_mark {
+                continue;
+            }
+            let in_place = base.is_some_and(|review| review.reviewed_hunks.contains(key))
+                && latest.reviewed_hunks.contains(key);
+            match latest_mark {
+                Some(mark) => {
+                    if current.reviewed_hunks.contains(key) && base_mark.is_none() {
+                        continue;
+                    }
+                    current.agent_hunk_marks.insert(key.clone(), mark.clone());
+                }
+                None => {
+                    current.agent_hunk_marks.remove(key);
+                }
+            }
+            if in_place {
+                changed += 1;
+            }
+        }
+        changed
+    }
+
     pub(in crate::app) fn merge_external_session_changes(
         current: &mut ReviewSession,
         base: &ReviewSession,
@@ -510,12 +556,16 @@ impl App {
                     base_review.map_or(&empty_diffs, |review| &review.reviewed_diffs),
                     &latest_review.reviewed_diffs,
                 );
+                // The agent marks go first: whether the reviewer already holds
+                // a key is read from `reviewed_hunks` before it merges.
+                changed += Self::merge_agent_hunk_marks(current_review, base_review, latest_review);
                 let empty_hunks = std::collections::BTreeSet::new();
                 changed += Self::merge_mark_set(
                     &mut current_review.reviewed_hunks,
                     base_review.map_or(&empty_hunks, |review| &review.reviewed_hunks),
                     &latest_review.reviewed_hunks,
                 );
+                current_review.prune_agent_marks();
             }
         }
 
@@ -568,6 +618,8 @@ impl App {
                 changed += 1;
             }
         }
+
+        changed += crate::model::thread::align_dismissed_replies(current);
 
         changed
     }
@@ -1013,7 +1065,7 @@ impl App {
 
         let unchanged_file = previous_review.content_hash == Some(file.content_hash);
         let valid_hunks: HashSet<_> = file.hunk_review_keys().into_iter().collect();
-        let reviewed_hunks = previous_review
+        let reviewed_hunks: std::collections::BTreeSet<String> = previous_review
             .reviewed_hunks
             .iter()
             .filter(|key| valid_hunks.contains(*key))
@@ -1042,16 +1094,16 @@ impl App {
             .copied()
             .collect();
 
-        (
-            path,
-            FileReview {
-                reviewed_diffs,
-                reviewed_hunks,
-                file_comments,
-                line_comments,
-                ..review
-            },
-        )
+        let mut carried = FileReview {
+            reviewed_diffs,
+            reviewed_hunks,
+            agent_hunk_marks: previous_review.agent_hunk_marks.clone(),
+            file_comments,
+            line_comments,
+            ..review
+        };
+        carried.prune_agent_marks();
+        (path, carried)
     }
 
     /// A changed file's draft comments survive a head move as file comments.

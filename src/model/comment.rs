@@ -198,6 +198,16 @@ pub struct Comment {
     /// thread is one level deep. Omitted from session JSON when `None`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reply_to: Option<String>,
+    /// The reviewer rejected this comment's thread. Every comment of a
+    /// dismissed thread carries the flag. Such a comment stays in the session
+    /// as a record, but leaves the diff, the navigator, the counts, the forge
+    /// submit and the export. Omitted from session JSON when `false`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub dismissed: bool,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 impl Comment {
@@ -216,6 +226,7 @@ impl Comment {
             remote_comment_id: None,
             commit_id: None,
             reply_to: None,
+            dismissed: false,
         }
     }
 
@@ -240,6 +251,7 @@ impl Comment {
             remote_comment_id: None,
             commit_id: None,
             reply_to: None,
+            dismissed: false,
         }
     }
 

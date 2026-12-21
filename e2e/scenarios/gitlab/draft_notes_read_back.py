@@ -18,7 +18,7 @@ def main(s: Scenario) -> None:
     assert [c["argv"][1] for c in posts] == ["projects/octo%2Fdemo/merge_requests/1/draft_notes"] * 2, posts
     assert sorted(c["payload"]["note"] for c in posts) == ["gl draft body", "gl draft inline"], posts
     # ...and the refetch shows them back as remote draft threads, not pruned
-    tui.wait_for("R src/greet.rs:1")  # else: pushed inline draft was pruned: not read back from /draft_notes
-    tui.expect("R ● review")  # else: the pushed review body was not read back from /draft_notes
+    tui.wait_for(r"R (new )?src/greet\.rs:1")  # else: pushed inline draft was pruned: not read back from /draft_notes
+    tui.expect(r"R (new )?● review")  # else: the pushed review body was not read back from /draft_notes
     tui.expect("gl draft inline").expect("gl draft body")
     tui.quit()

@@ -85,6 +85,10 @@ impl App {
     /// - Comments are added/removed
     /// - Diff view mode changes
     pub fn rebuild_annotations(&mut self) {
+        // An agent's hunk mark never stands on a hunk with a live local line
+        // comment. Done here, as with generated-file detection below,
+        // because every load, reload, merge and comment edit rebuilds.
+        self.reopen_commented_agent_hunks_with_notice();
         if self.file_line_count_cache.is_empty() {
             self.populate_file_line_count_cache();
         }
@@ -131,6 +135,9 @@ impl App {
             }
         }
         for (comment_idx, comment) in self.session.review_comments.iter().enumerate() {
+            if comment.dismissed {
+                continue;
+            }
             let comment_lines =
                 Self::comment_display_lines(comment, self.diff_state.viewport_width);
             for _ in 0..comment_lines {

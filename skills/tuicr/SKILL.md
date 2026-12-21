@@ -198,6 +198,7 @@ The command emits JSON. Each comment includes fields like:
 - `author`
 - `lifecycle_state`
 - `content`
+- `dismissed`, only when `true`: the reviewer rejected this comment's thread
 
 Treat these comments as the user's review feedback. `comment_type` is
 `none` unless the user configured `comment_types` in tuicr's `config.toml`
@@ -210,6 +211,11 @@ expect untyped comments by default:
 - `suggestion`: consider implementing or explain why not
 - `note`: answer or acknowledge
 - `praise`: no action required
+
+A comment with `"dismissed": true` is a finding the reviewer rejected. Never raise it again
+(read the thread's replies for the reason), never delete it, and never re-post it with
+`review add`: it is the record that keeps later reviews from repeating the finding. `review delete`
+refuses it without `--force`; do not pass `--force`.
 
 If you are waiting during an active review, poll this command about every 30
 seconds and compare comment IDs with the previous result. Read immediately when
@@ -286,6 +292,39 @@ comments in later reads. Remove a misplaced comment with
 `tuicr review delete --session <slug> --comment-id <id>`, then add it on a
 line the diff shows.
 
+## Mark Boring Hunks Reviewed
+
+Use this only when the user asks you to help speed up a review ("mark the boring hunks
+reviewed", "pre-review the imports"). It works on PR sessions. Never do it unprompted: a hunk you
+mark collapses in the reviewer's diff, so a wrong mark hides code from them.
+
+1. Open the session if needed (`tuicr review open <number> --repo <checkout>`), then list the
+   hunks the reviewer has not marked:
+
+   ```bash
+   tuicr review hunks --session <slug> --repo <checkout> --unreviewed
+   ```
+
+   Each hunk has an `id`, its `text`, `comments`, and a `group` when the same edit appears in more
+   than one place. A hunk with more than 40 changed lines has no `text` (`truncated`): read it
+   from the diff, or leave it.
+2. Pick only the hunks that need no comment: imports, formatting, a mechanical edit repeated
+   across files (the same `group`). Never mark a hunk with `comments > 0`, and leave logic,
+   schema, API and test-expectation changes to the reviewer.
+3. Mark each batch with a short reason the user will recognise, as a label and not a sentence:
+
+   ```bash
+   tuicr review mark --session <slug> --username Claude --reason "Imports" <id> <id> ...
+   ```
+
+   Reasons are at most 120 characters. Use one reason per kind of hunk so the reviewer can
+   undo a batch with `tuicr review unmark --session <slug> --reason "Imports"`.
+4. Tell the user what you marked, per reason with counts. They see every mark in tuicr with your
+   name and the reason, and can unmark any hunk with `R`.
+
+Do not unmark hunks the user marked: `unmark` only removes agent marks and counts the rest in
+`left_user_marks`.
+
 ## Answer The Reviewer's Questions
 
 Use this when the user asks you to watch a review for their questions ("watch
@@ -317,7 +356,8 @@ separate, explicit request.
    ```
 
    Use the same `--username` as `--agent`, or the watcher reports the thread
-   again. Pass `--type reply` only when `comment_types` defines `reply`;
+   again. The username also makes the TUI tag your reply `new` until the
+   reviewer marks it seen, which is how they notice the answer. Pass `--type reply` only when `comment_types` defines `reply`;
    otherwise omit `--type`. Keep answers short; they are read in a comment box.
 4. Keep watching. A follow-up reply from the user brings the thread back as a
    new line.

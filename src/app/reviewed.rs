@@ -426,7 +426,7 @@ impl App {
             if reads_reviewed {
                 review.reviewed_diffs.remove(&review_key);
                 for key in hunk_marks_to_clear.iter().flat_map(|keys| keys.iter()) {
-                    review.reviewed_hunks.remove(key);
+                    review.unmark_hunk(key);
                 }
             } else {
                 review.reviewed_diffs.insert(review_key);
@@ -771,23 +771,37 @@ impl App {
         count
     }
 
-    /// Of the remote threads `collapsed_file_comment_count` counts, those
-    /// with comments the reviewer has not marked seen. A reviewed file stays
-    /// collapsed when one arrives; its header says so instead.
+    /// Of the comments `collapsed_file_comment_count` counts, those the
+    /// reviewer has not marked seen: local comments by another author, and
+    /// remote threads with a new comment. A reviewed file stays collapsed
+    /// when one arrives; its header says so instead.
     pub fn collapsed_file_new_thread_count(&self, file_idx: usize) -> usize {
-        if self.forge_review_threads.is_empty() || !self.should_collapse_file(file_idx) {
+        if !self.should_collapse_file(file_idx) {
             return 0;
         }
         let Some(file) = self.diff_files.get(file_idx) else {
             return 0;
         };
-        let path = file.display_path().to_string_lossy();
-        self.forge_review_threads
+        let path = file.display_path();
+        let commit_set = self.selected_commit_set();
+        let local = self.session.files.get(path).map_or(0, |review| {
+            review
+                .file_comments
+                .iter()
+                .chain(review.line_comments.values().flatten())
+                .filter(|comment| Self::comment_visible_with(comment, commit_set.as_ref()))
+                .filter(|comment| self.local_comment_is_new(comment))
+                .count()
+        });
+        let path = path.to_string_lossy();
+        let remote = self
+            .forge_review_threads
             .iter()
             .filter(|thread| thread.path == *path)
             .filter(|thread| self.remote_thread_render_decision(thread).is_some())
             .filter(|thread| self.remote_thread_is_new(thread))
-            .count()
+            .count();
+        local + remote
     }
 
     /// Show the body of a collapsed file without touching its reviewed mark

@@ -41,7 +41,7 @@ impl App {
                 .remote_display
                 .comment_hidden(summary.author.as_deref())
         });
-        if visible_summary || !self.session.review_comments.is_empty() {
+        if visible_summary || self.session.review_comments.iter().any(|c| !c.dismissed) {
             return true;
         }
         self.forge_review_threads
@@ -133,7 +133,10 @@ impl App {
                 let comment = self.session.review_comments.get(comment_idx)?;
                 Some(CommentNavigatorItem {
                     key: CommentNavigatorKey::Review { comment_idx },
-                    kind: CommentNavigatorKind::Local(comment.comment_type.clone()),
+                    kind: CommentNavigatorKind::Local {
+                        comment_type: comment.comment_type.clone(),
+                        new: self.local_comment_is_new(comment),
+                    },
                     target_annotation,
                     path: None,
                     line: None,
@@ -153,7 +156,10 @@ impl App {
                         file_idx,
                         comment_idx,
                     },
-                    kind: CommentNavigatorKind::Local(comment.comment_type.clone()),
+                    kind: CommentNavigatorKind::Local {
+                        comment_type: comment.comment_type.clone(),
+                        new: self.local_comment_is_new(comment),
+                    },
                     target_annotation,
                     path: Some(path.display().to_string()),
                     line: None,
@@ -178,7 +184,10 @@ impl App {
                         side,
                         comment_idx,
                     },
-                    kind: CommentNavigatorKind::Local(comment.comment_type.clone()),
+                    kind: CommentNavigatorKind::Local {
+                        comment_type: comment.comment_type.clone(),
+                        new: self.local_comment_is_new(comment),
+                    },
                     target_annotation,
                     path: Some(path.display().to_string()),
                     line: Some(line),
@@ -785,6 +794,65 @@ impl App {
         self.comment_navigator_state.select(target_idx);
         self.jump_to_selected_comment();
         self.set_message(format!("Comment {}/{}", target_idx + 1, items.len()));
+    }
+
+    /// `u`: jump to the next comment not yet marked seen, wrapping around.
+    pub fn next_new_comment(&mut self) {
+        self.jump_to_new_comment(true);
+    }
+
+    /// `U`: jump to the previous comment not yet marked seen, wrapping around.
+    pub fn prev_new_comment(&mut self) {
+        self.jump_to_new_comment(false);
+    }
+
+    /// `m` / `M` narrowed to the drawn items with a comment the reviewer has
+    /// not marked seen.
+    fn jump_to_new_comment(&mut self, forward: bool) {
+        let items = self.drawn_comment_navigator_items();
+        let new_items: Vec<usize> = items
+            .iter()
+            .enumerate()
+            .filter(|(_, item)| item.kind.is_new())
+            .map(|(idx, _)| idx)
+            .collect();
+        if new_items.is_empty() {
+            // The count covers comments the diff does not draw (a filtered
+            // or collapsed file, another commit); `:summary` lists those.
+            if self.new_comment_count() > 0 {
+                self.set_message("New comments are out of view; :summary lists them");
+            } else {
+                self.set_message("No new comments");
+            }
+            return;
+        }
+
+        let cursor = self
+            .diff_state
+            .cursor_line
+            .min(self.line_annotations.len().saturating_sub(1));
+        let position = if forward {
+            new_items
+                .iter()
+                .position(|&idx| items[idx].target_annotation > cursor)
+                .unwrap_or(0)
+        } else {
+            let current_key = self
+                .line_annotations
+                .get(cursor)
+                .and_then(Self::comment_navigator_key);
+            new_items
+                .iter()
+                .rposition(|&idx| {
+                    items[idx].target_annotation < cursor
+                        && Some(&items[idx].key) != current_key.as_ref()
+                })
+                .unwrap_or(new_items.len() - 1)
+        };
+
+        self.comment_navigator_state.select(new_items[position]);
+        self.jump_to_selected_comment();
+        self.set_message(format!("New comment {}/{}", position + 1, new_items.len()));
     }
 
     /// True when the cursor sits on a local comment whose lifecycle state
@@ -1464,6 +1532,8 @@ impl App {
 
         if !message.starts_with("Error:") {
             self.dirty = true;
+            // A comment on an agent-marked hunk reopens it, before the save.
+            self.reopen_commented_agent_hunks();
             if let Err(e) = self.save_current_session_merging_external() {
                 autosave_error = Some(format!("{message}; autosave failed: {e}"));
             }

@@ -31,6 +31,9 @@ tuicr review list --all                               # every session across all
 tuicr review comments --session agavra/tuicr@main/worktree
 tuicr review comments --session gh:slatedb/slatedb/pr/1745
 tuicr review open 1745 --repo .                       # create a PR's session without the TUI
+tuicr review hunks --session gh:slatedb/slatedb/pr/1745 --unreviewed   # list a PR's hunks
+tuicr review mark --session gh:slatedb/slatedb/pr/1745 --reason Imports <id>...
+tuicr review unmark --session gh:slatedb/slatedb/pr/1745 --reason Imports
 ```
 
 All `tuicr review` commands emit JSON by default. Timestamps are RFC3339 strings
@@ -188,7 +191,9 @@ tuicr review delete --session agavra/tuicr@main/worktree --comment-id <id>
 The id is the `id` field reported by `tuicr review comments`. Deleting a
 comment that does not exist is an error. Only local drafts can be deleted: a
 comment already pushed to the forge is refused with `Comment already pushed to
-<forge> — read only in tuicr`.
+<forge> — read only in tuicr`. A comment of a dismissed thread
+([Dismissing an agent thread](#dismissing-an-agent-thread)) is refused unless you pass
+`--force`.
 
 Clear every comment in a session:
 
@@ -258,6 +263,43 @@ tuicr review add --session <path> --reply-to <thread_id> --type reply \
 sets how often the session is read (default 2000). Replies show `reply_to` in
 `tuicr review comments`.
 
+### New and seen agent comments
+
+A local comment whose author is not the reviewer (`username` in the config, `user` by default)
+reads as **new** in the TUI until the reviewer marks it seen. That covers an agent's review
+comments and its answers to `ask` questions, so pass `--username` on every `review add`.
+
+- A new comment carries `new` in its box badge (`[ISSUE @Claude new]`) and at the start of its
+  comment navigator row. The status bar counts new comments (`NORMAL  3 new`), so an answer that
+  arrives while the TUI is open shows up there.
+- `u` / `U` jump to the next / previous new comment; `m` / `M` still stop on every comment.
+- `s` on a comment marks its whole thread seen, and `s` again marks it new. It works in the diff,
+  on a comment navigator row and on a `:summary` entry. `:seen all` marks everything.
+- `:summary`'s **New** scope (`a` twice) lists what is left, including comments the diff does not
+  draw.
+- A mark holds the comment's id and a hash of its text, so a comment the agent rewrites is new
+  again, and a later reply in a seen thread is new on its own.
+- The reviewer's own comments and comments already submitted to the forge never count as new.
+- Marks are saved with the session (`seen_remote_comments`, shared with the marks of remote PR
+  comments) and are not reported by `review comments`.
+
+### Dismissing an agent thread
+
+`x` on a comment an agent started dismisses its whole thread; `x` again restores it. The reviewer
+can reply to the comment first to say why. A dismissed thread leaves the diff, the comment
+navigator, `m` / `u` navigation, the new count, the forge submit and the export, but stays in the
+session as a record, so a later review can read it and not raise the same finding again.
+
+- The status bar counts dismissed threads (`2 dismissed`). `:summary` in the All scope lists them
+  dimmed with ` · dismissed`, and `x` there restores one. Only a draft thread someone else started
+  can be dismissed; delete your own comments with `dd`.
+- `tuicr review comments` reports `"dismissed": true` on every comment of a dismissed thread. A
+  reply added to a dismissed thread is dismissed too.
+- `tuicr review delete` refuses a dismissed comment unless given `--force`, and `clearc --type`
+  leaves dismissed comments in place.
+- Dismissed threads carry over to a new PR head like other drafts. The flag is stored on the
+  comments (`dismissed`, omitted when `false`).
+
 ### Clearing questions and answers
 
 `tuicr review clearc --type ask --type reply` (or `:clearc ask reply` in the
@@ -265,6 +307,124 @@ TUI) deletes the comments of those types. A thread whose first comment is
 deleted goes with all its replies, so an `ask` thread disappears entirely, and a
 normal comment with an `ask` question under it stays without its replies.
 `clearc` with no `--type` clears every comment, as before.
+
+## Marking hunks reviewed for the reviewer
+
+The reviewer marks a hunk reviewed with `R` in the TUI. To speed a review up, an agent can list a
+PR session's hunks and mark the boring ones reviewed too (imports, reformatting, the same edit
+repeated across files), each with a short reason. Do this only when the reviewer asked for it. The
+marks are ordinary reviewed-hunk marks: the hunk collapses, counts toward progress, and a file
+whose hunks are all marked reads as reviewed. The reviewer sees every mark with who made it and
+why, and can unmark any hunk with `R`.
+
+In the TUI each marked hunk carries ` · Claude: Imports` after its header, `:marks` lists the
+batches (one name, one reason) and unmarks a batch or a hunk with `x`, and a message announces
+marks that arrive while it is open. A mark never stands on a hunk with a live local line comment:
+the TUI reopens such a hunk whenever it loads, merges or saves one, so a mark made on a hunk that
+has a comment is undone (see [KEYBINDINGS.md](KEYBINDINGS.md#review-progress)).
+
+```bash
+tuicr review hunks --session gh:owner/repo/pr/42 --repo /path/to/checkout --unreviewed
+tuicr review mark --session gh:owner/repo/pr/42 --username "Claude" --reason "Imports" \
+  'src/main.rs@hunk-content-v1:1c9e0f6a2b7d4e85:0' 'src/lib.rs@hunk-content-v1:77aa3b21c0de9f10:0'
+tuicr review unmark --session gh:owner/repo/pr/42 --reason "Imports"
+```
+
+### Hunk ids
+
+A hunk is named `<path>@<hunk key>`: the file's path as the session keys it, then the key tuicr
+stores for a reviewed hunk (it hashes the hunk's content, so unrelated edits above it do not
+change it). `review hunks` prints the id of every hunk. Split an id on its **last** `@`, since a
+path may contain one and a key never does.
+
+### `review hunks`
+
+`tuicr review hunks --session <SESSION> [--repo <CHECKOUT>] [--path <PREFIX>] [--unreviewed]`
+
+PR sessions only: any other session fails with `review hunks supports PR sessions only`. It
+fetches the PR's diff the way `review open` does (same forge CLI, same `.tuicrignore` when
+`--repo` is a checkout of the PR's repository), so the keys match the TUI's. It does not create
+or change the session. When the PR has moved past the session's head it fails and asks you to run
+`tuicr review open` again.
+
+```json
+{
+  "session": "/Users/alice/Library/Application Support/tuicr/reviews/sessions/1c9e0f6a2b7d4e85.json",
+  "head_sha": "4e1f0c2d9b8a7f6e5d4c3b2a1908f7e6d5c4b3a2",
+  "progress": { "hunks": 14, "reviewed": 3, "agent_marked": 2 },
+  "hunks": [
+    {
+      "id": "src/main.rs@hunk-content-v1:1c9e0f6a2b7d4e85:0",
+      "path": "src/main.rs",
+      "hunk": 1,
+      "old_start": 1, "old_lines": 4, "new_start": 1, "new_lines": 5,
+      "added": 1, "removed": 0,
+      "reviewed": false,
+      "comments": 0,
+      "group": "9a41c07be2d3",
+      "text": "@@ -1,4 +1,5 @@\n use std::io;\n+use std::fmt;\n fn main() {}\n"
+    }
+  ]
+}
+```
+
+- `progress` counts every hunk of the PR before `--path` and `--unreviewed` apply. A hunk of a file
+  the reviewer marked reviewed with `r` counts as reviewed.
+- `hunk` is the 1-based position in the file; `added` and `removed` count changed lines.
+- A reviewed hunk adds `reviewed_by`: `"agent"` with `agent` (the name given to `mark`) and
+  `reason`, or `"user"`. A hunk reviewed only through the file-level `r` mark is `"user"` with
+  `"file_reviewed": true`.
+- `comments` is the number of local line comments that are not dismissed and sit on a line of the
+  hunk (a range comment counts when any of its lines does). Never mark a hunk with `comments > 0`.
+- `group` is a short hash of the hunk's changed lines only (`+` and `-` lines, trimmed, no context).
+  It appears when at least two hunks of the PR share it, which finds the same edit repeated across
+  files.
+- `text` is the hunk as unified diff text. A hunk with more than 40 changed lines has no `text`
+  and carries `"truncated": true`; read it from the diff if you need it.
+- `--path` keeps hunks whose path starts with the prefix; `--unreviewed` keeps hunks nobody has
+  marked.
+
+### `review mark`
+
+`tuicr review mark --session <SESSION> --reason <TEXT> [--username <NAME>] <ID>...`
+
+It reads and writes the session file only, so it works for any session and fetches nothing. For
+each id the path must be a file of the session, and the key is stored as a reviewed hunk with
+the agent's name (`--username`, default `agent`) and the reason.
+
+- `--reason` is required and trimmed, at most 120 characters. It is a label the reviewer reads on
+  the hunk, such as `Imports` or `Same rename as in other files`, not an explanation.
+- A hunk that is already reviewed, by the reviewer or an agent, is left as it is.
+- A key the current diff does not hold is stored all the same; the TUI drops it when it loads.
+
+```json
+{ "marked": 2, "already_reviewed": 1, "unknown": ["src/gone.rs@hunk-content-v1:0000000000000001:0"] }
+```
+
+`unknown` lists the ids whose path is not a file of the session, and is omitted when empty. A
+malformed id (no `@`) fails the whole command and nothing is saved.
+
+### `review unmark`
+
+`tuicr review unmark --session <SESSION> (<ID>... | --reason <TEXT> | --all)`
+
+Takes exactly one selector: hunk ids, every mark whose reason is exactly `--reason`, or `--all`.
+It removes agent marks only. A selected hunk the reviewer marked stays reviewed.
+
+```json
+{ "unmarked": 2, "left_user_marks": 1, "not_marked": 0 }
+```
+
+### How the marks are stored
+
+Each file in the session gets `agent_hunk_marks`, from hunk key to `{ "by", "reason" }`, omitted
+when empty. The key is also in `reviewed_hunks`, so everything that reads reviewed hunks works
+unchanged. An entry whose key is not reviewed is stale and dropped when the session loads or the
+hunk disappears from the diff. Pressing `R` on an agent-marked hunk unmarks it, and a mark made
+with `R` never has an entry. A PR's new head keeps the agent mark of every hunk that is still in
+the diff. An agent's edit to the session file while the TUI is open merges in like other review
+marks. A session that holds only agent marks counts as having review state, so `unmark` removes
+it when it becomes empty and no TUI has it open, as `delete` does.
 
 ## JSON Input
 

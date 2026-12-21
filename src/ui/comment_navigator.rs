@@ -80,7 +80,7 @@ pub(super) fn widest_navigator_title(total: usize) -> String {
 
 fn render_comment_row(app: &App, item: &CommentNavigatorItem) -> Line<'static> {
     let (marker, marker_style) = match &item.kind {
-        CommentNavigatorKind::Local(comment_type) => {
+        CommentNavigatorKind::Local { comment_type, .. } => {
             let label = app.comment_type_label(comment_type);
             // `None` comments have an empty label; show a neutral bullet marker.
             let marker = label.chars().next().unwrap_or('•').to_string();
@@ -110,6 +110,10 @@ fn render_comment_row(app: &App, item: &CommentNavigatorItem) -> Line<'static> {
         .and_then(|author| styles::author_accent(&app.username, author));
 
     let mut spans = vec![Span::styled(marker, marker_style), Span::raw(" ")];
+    // Before the location: a long path scrolls off the pane's right edge.
+    if item.kind.is_new() {
+        spans.push(Span::styled("new ".to_string(), new_tag_style(&app.theme)));
+    }
     if let Some(color) = author_accent {
         spans.push(Span::styled(
             "● ".to_string(),
@@ -117,16 +121,13 @@ fn render_comment_row(app: &App, item: &CommentNavigatorItem) -> Line<'static> {
         ));
     }
     spans.push(Span::styled(location, dim_style));
-    if matches!(item.kind, CommentNavigatorKind::Remote { new: true, .. }) {
-        spans.push(Span::styled(" new".to_string(), new_tag_style(&app.theme)));
-    }
     if matches!(item.kind, CommentNavigatorKind::Remote { hidden: true, .. }) {
         spans.push(Span::styled(" · hidden".to_string(), dim_style));
     }
     Line::from(spans)
 }
 
-/// The `new` tag on navigator rows of unseen remote comments.
+/// The `new` tag on navigator rows of comments not yet marked seen.
 fn new_tag_style(theme: &crate::theme::Theme) -> Style {
     Style::default()
         .fg(theme.diff_hunk_header)

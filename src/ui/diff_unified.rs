@@ -459,7 +459,11 @@ pub(super) fn render_unified_diff(frame: &mut Frame, app: &mut App, area: Rect) 
                                                     .then_some(comment.author.as_str()),
                                             );
                                             for mut comment_line in
-                                                comment_panel::mark_reply(comment, comment_lines)
+                                                comment_panel::decorate_local_comment(
+                                                    app,
+                                                    comment,
+                                                    comment_lines,
+                                                )
                                             {
                                                 let is_current = line_idx == current_line_idx;
                                                 let indicator =
@@ -648,7 +652,11 @@ pub(super) fn render_unified_diff(frame: &mut Frame, app: &mut App, area: Rect) 
                                                     .then_some(comment.author.as_str()),
                                             );
                                             for mut comment_line in
-                                                comment_panel::mark_reply(comment, comment_lines)
+                                                comment_panel::decorate_local_comment(
+                                                    app,
+                                                    comment,
+                                                    comment_lines,
+                                                )
                                             {
                                                 let indicator =
                                                     cursor_indicator(line_idx, current_line_idx);

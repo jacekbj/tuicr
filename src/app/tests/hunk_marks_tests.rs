@@ -433,3 +433,25 @@ fn should_not_reuse_cached_hunk_keys_once_the_diff_changes() {
 
     assert!(!app.is_file_idx_reviewed(0));
 }
+
+#[test]
+fn should_read_agent_marked_hunks_like_reviewer_marked_ones_until_the_file_is_reopened() {
+    // given a file whose every hunk an agent marked
+    let mut app = app_with(vec![file("a.rs", vec![hunk("a0", 1, 0), hunk("a1", 1, 0)])]);
+    let keys = app.diff_files[0].hunk_review_keys();
+    let path = PathBuf::from("a.rs");
+    app.session
+        .mark_hunks_by_agent(&path, keys.clone(), "Claude", "Imports");
+
+    // then the file reads reviewed, with progress counted as for `R`
+    assert!(app.is_file_idx_reviewed(0));
+    assert_eq!(app.review_progress(), (1, 1));
+
+    // when the reviewer reopens the file with `r`
+    app.toggle_reviewed_for_file_idx(0, false);
+
+    // then the agent marks go with the hunk marks
+    assert!(!app.is_file_idx_reviewed(0));
+    assert!(app.session.agent_hunk_marks().is_empty());
+    assert!(!app.session.is_hunk_reviewed(&path, &keys[0]));
+}

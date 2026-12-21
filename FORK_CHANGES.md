@@ -7,6 +7,129 @@ don't conflict with it.
 
 Each entry says what changed, how to use it, and where it landed.
 
+## 2026-12-19: Agents mark hunks reviewed
+
+On branch `feat/local-comment-seen` (builds on the dismiss and seen marks
+below).
+
+- An agent can mark hunks reviewed on the reviewer's behalf, three CLI
+  commands: `tuicr review hunks` lists a PR session's hunks (add `--unreviewed`
+  or `--path <prefix>`), `tuicr review mark --reason "<label>" --username
+  Claude <id>...` marks them, `tuicr review unmark (<id>... | --reason <label>
+  | --all)` takes marks back. An id is `<path>@<key>`, split on the last `@`.
+  `hunks` works on PR sessions only. `mark` needs a reason of at most 120
+  characters, a label such as `Imports`, not an explanation. `unmark` removes
+  agent marks only; a hunk the reviewer marked with `R` stays.
+- A marked hunk is an ordinary reviewed hunk: it folds, counts in progress and
+  a file whose hunks are all marked reads as reviewed. `R` on it unmarks it.
+  The header says who and why, dimmed, in both diff views, folded or open:
+  `✓ @@ -1,4 +1,5 @@ · Claude: Imports`. A collapsed file that reads reviewed
+  only through its marks, at least one by an agent, carries `· agent:
+  Imports` (`agent: 3 hunks` when the reasons differ).
+- A comment reopens a marked hunk. An agent's mark never stands on a hunk with
+  a live (not dismissed) local line comment on one of its lines, on the
+  comment's side. The TUI removes such marks after a load or reload, an
+  external merge, and when the reviewer saves a comment, and says `Reopened 2
+  agent-marked hunks that have comments` when it was not the reviewer's own
+  keystroke. The reviewer's own `R` marks and remote forge comments never count.
+  `review hunks` reports the same count per hunk (`comments`), from one shared
+  function.
+- `:marks` (action `agent-marks`, no default key) opens a popup of the marks in
+  batches, one agent and one reason each: `Claude · Imports   14 hunks · 9
+  files`, then `path:line` for each marked hunk this view contains, and `N more
+  not in this view` for the rest. `j`/`k` move, `Enter` jumps to a hunk
+  (revealing it like a `:summary` jump) or to a batch's first, `x` unmarks a
+  batch (all its marks, in view or not) or one hunk, `Esc` / `q` close.
+- When marks arrive from the CLI while the TUI is open the status line says
+  `Claude marked 14 hunks reviewed · :marks lists them` (`Agents marked N
+  hunks …` when several names), and the cursor keeps its row while the hunks
+  above it fold.
+- Decisions: the mark is the hunk key in `reviewed_hunks` plus a side map
+  `agent_hunk_marks` (key to `{ by, reason }`, omitted from JSON when empty),
+  so an older binary just sees reviewed hunks; the map is merged three-way per
+  key, carried to new PR heads and pruned with the hunks. A reason is a label,
+  so the same wording groups a batch. The comment rule is enforced in the TUI
+  (the one place that always sees the session), not by refusing `mark`.
+- Not done: `review hunks` for local sessions (it needs the diff, which only
+  PR sessions can refetch); a default key for `:marks`; a flag on hunks that
+  sit in test files, for the agent's own choice of what to mark.
+- Docs: `docs/REVIEW_CLI.md` (section "Marking hunks reviewed for the
+  reviewer"), `docs/KEYBINDINGS.md`, `docs/INTERNALS.md`, help popup. Tests:
+  unit tests in `src/app/tests/agent_marks_tests.rs`,
+  `src/app/tests/agent_hunk_marks_tests.rs`, `src/model/review.rs` and
+  `src/review_cli.rs`; e2e `review/agent_marks_hunks_reviewed`.
+
+## 2026-12-14: Dismiss an agent comment thread
+
+On branch `feat/local-comment-seen` (builds on the seen marks below).
+
+- `x` on a comment an agent started dismisses its whole thread; `x` again
+  restores it (action `toggle-dismiss`, command `:dismiss`). It works in the
+  diff, on a comment navigator row and on a `:summary` entry. Reply to the
+  comment first to give a reason; there is no prompt.
+- A dismissed thread leaves the diff, the comment navigator, `m` / `u`
+  navigation, the new count, the forge submit and the export, and stays in the
+  session as a record. The status bar shows `N dismissed`. `:summary` in the
+  All scope lists dismissed threads dimmed with ` · dismissed`, and `x` there
+  restores one.
+- `tuicr review comments` reports `"dismissed": true`. `tuicr review delete`
+  refuses a dismissed comment unless given `--force`, `clearc --type` leaves
+  dismissed comments alone, and `review watch` no longer lists a dismissed
+  `ask` thread. A reply added to a dismissed thread is dismissed too.
+- Decisions: stored as a `dismissed` flag on each comment of the thread
+  (omitted when `false`), so it carries over to new PR heads and merges with
+  an agent's concurrent `review add` through the existing per-comment merge;
+  a reply that lands in a dismissed thread afterwards is flagged on merge.
+  Hidden, not collapsed, in the diff. Only a draft thread someone else
+  started can be dismissed.
+- Not done: tools outside this repo that post an agent's findings still need
+  to read dismissed comments and leave them alone, and to keep unchanged
+  findings when they post again, so seen marks survive a re-review.
+- Docs: `docs/REVIEW_CLI.md` (section "Dismissing an agent thread"),
+  `docs/KEYBINDINGS.md`, `docs/INTERNALS.md`, `skills/tuicr/SKILL.md`, help
+  popup. Tests: unit tests in `src/app/tests/dismiss_tests.rs` and
+  `src/review_store.rs`; e2e `comments/agent_comment_dismiss`.
+
+## 2026-12-14: Agent comments read as new until marked seen
+
+On branch `feat/local-comment-seen`.
+
+- The `new` / seen marks of remote PR comments now also cover local comments
+  someone else wrote: any comment whose author is not the reviewer's
+  `username`, which is what an agent adds with `tuicr review add --username
+  <name>`, its answers to `ask` questions included. It works in every review,
+  not only a PR.
+- A new comment carries `new` in its box badge (`[ISSUE @Claude new]`) and on
+  its comment navigator row, and the status bar counts it (`NORMAL  3 new`),
+  so an answer that arrives while the TUI is open is visible at once.
+- `s` on a local comment marks its whole thread seen; `s` again marks it new.
+  It works in the diff, on a navigator row and on a `:summary` entry.
+  `:seen all` marks every remote and agent comment.
+- New keys `u` / `U` (actions `next-new-comment` / `prev-new-comment`): jump
+  to the next / previous comment not yet marked seen, remote or local,
+  wrapping around. `m` / `M` still stop on every comment.
+- The comment navigator draws `new` right after the row's type letter, before
+  the path (`N new ● src/main.rs:42`). It used to come last, where a long
+  path pushed it out of the pane. This applies to remote rows too.
+- `:summary`'s New scope lists new agent comments, and is now offered outside
+  PR mode as well (`a` cycles Pending, All, New in every review).
+- A collapsed reviewed file counts new agent comments in its `(N new)`.
+- Decisions: a mark is the comment's id plus a hash of its text, stored in
+  the session's existing `seen_remote_comments` map, so an agent comment that
+  is rewritten is new again, and a later reply in a seen thread is new on its
+  own. The reviewer's own comments and comments already submitted to the
+  forge never count as new and get no mark. Every agent comment of an
+  existing session is new on the first open.
+- Not done: hiding seen comments from the diff (the New scope and `u` / `U`
+  cover the need); `review comments` does not report the marks; `u` / `U`
+  only reach comments the diff draws, and say so when the rest are out of
+  view (a filtered file, another commit).
+- Docs: `docs/REVIEW_CLI.md` (new section "New and seen agent comments"),
+  `docs/KEYBINDINGS.md`, `docs/GITHUB.md`, `docs/INTERNALS.md`,
+  `skills/tuicr/SKILL.md`, help popup. Tests: unit tests in
+  `src/app/tests/local_seen_tests.rs`; e2e
+  `comments/agent_comments_new_until_seen`.
+
 ## 2026-12-11: Local comment threads and questions for an agent
 
 On branch `feat/agent-threads`.

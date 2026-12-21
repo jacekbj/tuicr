@@ -503,7 +503,7 @@ fn push_body_rows(
     }
 }
 
-/// ` new` for a remote comment the reviewer has not marked seen.
+/// ` new` for a comment the reviewer has not marked seen.
 fn new_suffix(is_new: bool) -> &'static str {
     if is_new { " new" } else { "" }
 }
@@ -695,6 +695,38 @@ pub fn mark_reply(
         span.content = content.into();
     }
     lines
+}
+
+/// Finish the box of a local comment: mark a reply ([`mark_reply`]) and tag
+/// a comment the reviewer has not marked seen (`App::local_comment_is_new`).
+pub fn decorate_local_comment(
+    app: &App,
+    comment: &crate::model::Comment,
+    lines: Vec<Line<'static>>,
+) -> Vec<Line<'static>> {
+    let mut lines = mark_reply(comment, lines);
+    if app.local_comment_is_new(comment) {
+        tag_new(&mut lines);
+    }
+    lines
+}
+
+/// Add ` new` to the badge of a local comment box, as on a remote one:
+/// `[NOTE @Claude]` becomes `[NOTE @Claude new]`. The cells come out of the
+/// border fill, so the row keeps its width.
+fn tag_new(lines: &mut [Line<'static>]) {
+    // The top border of `format_comment_lines`: corner, badge, line label,
+    // border fill.
+    let Some([_, badge, _, fill]) = lines.first_mut().map(|line| line.spans.as_mut_slice()) else {
+        return;
+    };
+    let Some(open) = badge.content.strip_suffix("] ") else {
+        return;
+    };
+    let tag = new_suffix(true);
+    badge.content = format!("{open}{tag}] ").into();
+    let kept = fill.content.chars().count().saturating_sub(tag.len());
+    fill.content = "─".repeat(kept).into();
 }
 
 pub fn render_confirm_dialog(frame: &mut Frame, app: &App, message: &str) {

@@ -35,13 +35,16 @@ struct SummaryEntry<'a> {
     target: Option<SummaryCommentTarget>,
     /// The id `dd` deletes by; `None` for a read-only entry.
     delete_id: Option<String>,
-    /// What `s` marks seen; `None` for a local comment.
+    /// What `s` marks seen: a remote entry, or a local comment's thread.
     seen: Option<SeenTarget>,
-    /// A remote entry with comments the reviewer has not marked seen.
+    /// An entry with comments the reviewer has not marked seen.
     new: bool,
     /// A remote entry the diff does not draw because its author is hidden
     /// (`comment_authors`); listed muted with a `hidden` tag.
     hidden: bool,
+    /// A local comment of a dismissed thread; listed (All scope only) muted
+    /// with a `dismissed` tag, and `x` restores it.
+    dismissed: bool,
 }
 
 struct SummaryRenderedLine {
@@ -86,11 +89,8 @@ pub fn render_summary(frame: &mut Frame, app: &mut App, area: Rect) {
         SummaryScope::Pending => format!(
             " Pending Comments ({count}) — a all, j/k select, dd delete, Enter to jump, Esc to return "
         ),
-        SummaryScope::All if app.is_pr_mode() => format!(
-            " All Comments ({count}) — a new, s seen, j/k select, dd delete, Enter to jump, Esc to return "
-        ),
         SummaryScope::All => format!(
-            " All Comments ({count}) — a pending, j/k select, dd delete, Enter to jump, Esc to return "
+            " All Comments ({count}) — a new, s seen, x dismiss, j/k select, dd delete, Enter to jump, Esc to return "
         ),
         SummaryScope::New => format!(
             " New Comments ({count}) — a pending, s seen, j/k select, Enter to jump, Esc to return "
@@ -189,8 +189,8 @@ pub fn render_summary(frame: &mut Frame, app: &mut App, area: Rect) {
 /// A file hidden by a filter or collapsed as reviewed still gets a target,
 /// because the jump reveals it.
 ///
-/// The New scope is All narrowed to the remote entries the reviewer has not
-/// marked seen.
+/// The New scope is All narrowed to the entries the reviewer has not marked
+/// seen: remote ones, and local comments by another author.
 fn collect_entries(app: &App, scope: SummaryScope) -> Vec<SummaryEntry<'_>> {
     let mut entries = collect_scope_entries(app, scope != SummaryScope::Pending);
     if scope == SummaryScope::New {
@@ -214,12 +214,14 @@ fn collect_scope_entries(app: &App, all: bool) -> Vec<SummaryEntry<'_>> {
                 seen: Some(SeenTarget::Summary(summary_idx)),
                 new: app.remote_summary_is_new(summary),
                 hidden: app.remote_display.comment_hidden(summary.author.as_deref()),
+                dismissed: false,
             });
         }
     }
 
     for comment in &app.session.review_comments {
         push_local(
+            app,
             &mut entries,
             all,
             "Review summary".to_string(),
@@ -258,6 +260,7 @@ fn collect_scope_entries(app: &App, all: bool) -> Vec<SummaryEntry<'_>> {
                     seen: Some(SeenTarget::IssueComment(index)),
                     new: app.issue_comment_is_new(comment),
                     hidden: app.remote_display.comment_hidden(comment.author.as_deref()),
+                    dismissed: false,
                 });
             }
         }
@@ -289,6 +292,7 @@ fn collect_scope_entries(app: &App, all: bool) -> Vec<SummaryEntry<'_>> {
         if let Some(review) = review {
             for comment in &review.file_comments {
                 push_local(
+                    app,
                     &mut entries,
                     all,
                     path.to_string_lossy().into_owned(),
@@ -311,7 +315,7 @@ fn collect_scope_entries(app: &App, all: bool) -> Vec<SummaryEntry<'_>> {
             line_comments.sort_by_key(|(line, _)| *line);
             for (line, comments) in line_comments {
                 for comment in comments {
-                    if !all && comment.is_locked() {
+                    if !all && (comment.is_locked() || comment.dismissed) {
                         continue;
                     }
                     let side = comment.side.unwrap_or_default();
@@ -327,7 +331,7 @@ fn collect_scope_entries(app: &App, all: bool) -> Vec<SummaryEntry<'_>> {
                     });
                     line_entries.push((
                         *line,
-                        local_entry(line_location(&path, *line, comment), comment, target),
+                        local_entry(app, line_location(&path, *line, comment), comment, target),
                     ));
                 }
             }
@@ -355,30 +359,35 @@ fn collect_scope_entries(app: &App, all: bool) -> Vec<SummaryEntry<'_>> {
 }
 
 fn push_local<'a>(
+    app: &App,
     entries: &mut Vec<SummaryEntry<'a>>,
     all: bool,
     location: String,
     comment: &'a Comment,
     target: Option<SummaryCommentTarget>,
 ) {
-    if all || !comment.is_locked() {
-        entries.push(local_entry(location, comment, target));
+    if all || (!comment.is_locked() && !comment.dismissed) {
+        entries.push(local_entry(app, location, comment, target));
     }
 }
 
-fn local_entry(
+fn local_entry<'a>(
+    app: &App,
     location: String,
-    comment: &Comment,
+    comment: &'a Comment,
     target: Option<SummaryCommentTarget>,
-) -> SummaryEntry<'_> {
+) -> SummaryEntry<'a> {
     SummaryEntry {
         location,
         body: EntryBody::Local(comment),
         target,
         delete_id: (!comment.is_locked()).then(|| comment.id.clone()),
-        seen: None,
-        new: false,
+        seen: Some(SeenTarget::LocalThread(
+            crate::model::thread::thread_root(comment).to_string(),
+        )),
+        new: app.local_comment_is_new(comment),
         hidden: false,
+        dismissed: comment.dismissed,
     }
 }
 
@@ -398,6 +407,7 @@ fn thread_entry<'a>(
         seen: Some(SeenTarget::Thread(thread_idx)),
         new: app.remote_thread_is_new(thread),
         hidden: app.remote_display.thread_hidden(thread),
+        dismissed: false,
     }
 }
 
@@ -464,8 +474,9 @@ fn summary_lines(
         // A resolved thread is muted, as in `:comments all`; an outdated one
         // stays at full weight because it may still need resolving.
         // So is an entry by a hidden author, which the diff does not draw.
-        let muted =
-            entry.hidden || matches!(entry.body, EntryBody::Thread(thread) if thread.is_resolved);
+        let muted = entry.hidden
+            || entry.dismissed
+            || matches!(entry.body, EntryBody::Thread(thread) if thread.is_resolved);
         let dim = styles::dim_style(&app.theme);
         let mut header = vec![Span::styled(
             format!("{}. ", idx + 1),
@@ -507,6 +518,9 @@ fn summary_lines(
         }
         if entry.hidden {
             header.push(Span::styled(" · hidden", dim));
+        }
+        if entry.dismissed {
+            header.push(Span::styled(" · dismissed", dim));
         }
         if entry.new {
             header.push(Span::styled(
@@ -564,7 +578,7 @@ fn summary_lines(
         comment_ranges.push((start_line, lines.len()));
         targets.push(entry.target.clone());
         comment_ids.push(entry.delete_id.clone());
-        seen_targets.push(entry.seen);
+        seen_targets.push(entry.seen.clone());
         lines.push(SummaryRenderedLine::plain(Line::default()));
     }
     SummaryContent {

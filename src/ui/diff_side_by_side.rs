@@ -1774,7 +1774,9 @@ fn add_comments_to_line(
                             ctx.panel_width.saturating_sub(1),
                             (comment.author != ctx.app.username).then_some(comment.author.as_str()),
                         );
-                        for mut comment_line in comment_panel::mark_reply(comment, comment_lines) {
+                        for mut comment_line in
+                            comment_panel::decorate_local_comment(ctx.app, comment, comment_lines)
+                        {
                             let indicator = cursor_indicator(line_idx, ctx.current_line_idx);
                             comment_line.spans.insert(
                                 0,

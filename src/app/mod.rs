@@ -624,6 +624,9 @@ pub enum InputMode {
     /// the file-tree filters; `Enter` jumps to the selected one, and `/`
     /// opens a filter draft the same way the theme picker does.
     FilePicker,
+    /// Popup opened by `:marks`: what agents marked reviewed, in batches.
+    /// `Enter` jumps to a hunk, `x` unmarks a batch or a hunk.
+    AgentMarks,
 }
 
 /// CommandCompletionState keeps one Tab-completion run anchored to the text
@@ -1328,6 +1331,8 @@ pub struct App {
     pub theme_picker: ThemePickerState,
     /// `<leader>p` file picker state.
     pub file_picker: FilePickerState,
+    /// `:marks` popup state.
+    pub agent_marks: AgentMarksState,
     pub command_buffer: String,
     pub(crate) command_completion: Option<CommandCompletionState>,
     pub(crate) command_return_mode: InputMode,
@@ -1872,7 +1877,12 @@ pub enum CommentNavigatorKey {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CommentNavigatorKind {
-    Local(CommentType),
+    /// `new`: someone else wrote the comment (an agent, say) and the
+    /// reviewer has not marked it seen.
+    Local {
+        comment_type: CommentType,
+        new: bool,
+    },
     /// `new`: the item has comments the reviewer has not marked seen.
     /// `hidden`: every comment of it is by an author `comment_authors`
     /// hides, so it has no rows; it is listed (muted, after every drawn
@@ -1882,6 +1892,16 @@ pub enum CommentNavigatorKind {
         new: bool,
         hidden: bool,
     },
+}
+
+impl CommentNavigatorKind {
+    /// The item has a comment the reviewer has not marked seen.
+    pub fn is_new(&self) -> bool {
+        matches!(
+            self,
+            Self::Local { new: true, .. } | Self::Remote { new: true, .. }
+        )
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2074,6 +2094,51 @@ impl ThemePickerState {
     }
 }
 
+/// One row of the `:marks` popup (`InputMode::AgentMarks`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AgentMarksRow {
+    /// A batch: the hunks one agent marked with one reason. Counts cover the
+    /// whole session, not just the diff on screen.
+    Batch {
+        by: String,
+        reason: String,
+        hunks: usize,
+        files: usize,
+    },
+    /// A marked hunk of the diff on screen, under its batch.
+    Hunk {
+        path: PathBuf,
+        key: String,
+        /// Where the hunk starts: the new side, or the old side for a pure
+        /// removal.
+        line: u32,
+        by: String,
+        reason: String,
+    },
+    /// Marks of the batch above that the diff on screen does not contain.
+    NotInView { count: usize },
+}
+
+/// `:marks` popup state (`InputMode::AgentMarks`). Rows are built when the
+/// popup opens and again after an unmark or an external merge; rows name
+/// hunks by path and key, so one that went stale is checked when it is used.
+#[derive(Default)]
+pub struct AgentMarksState {
+    pub rows: Vec<AgentMarksRow>,
+    /// Selection + scroll offset into `rows`.
+    pub list_state: ratatui::widgets::ListState,
+}
+
+impl AgentMarksState {
+    pub fn selected(&self) -> usize {
+        self.list_state.selected().unwrap_or(0)
+    }
+
+    pub fn select(&mut self, index: usize) {
+        self.list_state.select(Some(index));
+    }
+}
+
 /// `<leader>p` file picker state (`InputMode::FilePicker`).
 ///
 /// `candidates` pairs each listed file's absolute `diff_files` index with its
@@ -2210,8 +2275,8 @@ pub enum SummaryScope {
     /// whatever `:comments` shows, remote review summaries and PR
     /// conversation comments.
     All,
-    /// PR mode: remote comments the reviewer has not marked seen, in the
-    /// same order as All.
+    /// Comments the reviewer has not marked seen (remote ones, and local
+    /// ones by another author), in the same order as All.
     New,
 }
 
@@ -2232,7 +2297,7 @@ pub struct SummaryState {
     /// A target is absent when the comment is hidden by the current diff,
     /// commit selection, or file-tree filters.
     pub targets: Vec<Option<SummaryCommentTarget>>,
-    /// What `s` marks seen, per entry; `None` for a local comment.
+    /// What `s` marks seen, per entry.
     pub seen_targets: Vec<Option<SeenTarget>>,
     pub(crate) selection_needs_scroll: bool,
 }
@@ -2355,6 +2420,7 @@ impl AppStartupOptions<'_> {
     }
 }
 
+mod agent_marks;
 mod annotations;
 mod coloring;
 mod comment_display;
@@ -2362,6 +2428,7 @@ mod comment_vim;
 mod comments;
 mod commits;
 mod diff_load;
+mod dismiss;
 mod editor_target;
 mod file_filter;
 mod file_picker;

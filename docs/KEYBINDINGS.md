@@ -22,6 +22,7 @@ Full reference. Press `?` inside tuicr for an in-app version of this list.
 | `<leader>p` | Open the file picker (see below) |
 | `[` / `]` | Jump to previous / next hunk still to review, skipping hunks marked with `R` and reviewed files (`:prev-hunk` / `:next-hunk` stop on every hunk shown, marked or not) |
 | `m` / `M` | Jump to next / previous comment, PR conversation comments included; they stop on folded bot comments and skip comments by hidden authors |
+| `u` / `U` | Jump to next / previous comment not yet marked seen (`s`), wrapping around: remote comments, and local comments someone else wrote ([REVIEW_CLI.md](REVIEW_CLI.md#new-and-seen-agent-comments)) |
 | `/` | Search within diff (case-insensitive regex); matches on diff content are highlighted and the status bar shows the `[current/total]` position (headers, comments, and PR info are searchable but not highlighted). A folded bot comment matches on its full text (the hit lands on its stub); a comment by a hidden author never matches |
 | `n` / `N` | Next / previous search match (wraps around) |
 | `Esc` | Clear search-match highlighting; the pattern is kept so `n` / `N` still work |
@@ -126,6 +127,18 @@ a summary jump, or single-file view), its marked hunks show their code, dimmed,
 so a file reviewed hunk by hunk can still be read. `[` / `]` still skip them and
 the progress counts are unchanged; opening a file never changes a mark.
 
+A hunk an agent marked reviewed (`tuicr review mark`, see
+[REVIEW_CLI.md](REVIEW_CLI.md#marking-hunks-reviewed-for-the-reviewer)) is an ordinary marked hunk
+that also says who and why, dimmed, after its header: `✓ @@ -1,4 +1,5 @@ · Claude: Imports`, in
+both diff views, folded or open. A file that reads reviewed only because all its hunks are marked,
+at least one by an agent, carries `· agent: Imports` on its collapsed header (`agent: 3 hunks` when
+the agent's reasons differ). `R` on a marked hunk unmarks it, as for your own marks. An agent's mark
+never stands on a hunk with a live local line comment (not dismissed, on a line of the hunk, on the
+side the comment was made on): a load, a reload, an external merge or a comment you save reopens the
+hunk, with the message `Reopened 2 agent-marked hunks that have comments`; your own `R` marks stay.
+When marks arrive while tuicr is open, the status line says so (`Claude marked 14 hunks reviewed ·
+:marks lists them`) and the cursor keeps its place.
+
 ### Filtering
 
 `i` and `e` take case-insensitive regexes matched against each file's **full
@@ -199,9 +212,12 @@ The title shows the selected comment's position and the total (`Comments · 17/3
 | `j` / `k` | Move selection |
 | `h` / `l` | Scroll rows left / right |
 | `Enter` | Jump to selected comment |
-| `s` | Mark the selected remote comment seen, or new again (PR mode) |
+| `s` | Mark the selected comment seen, or new again: a remote comment, or a local one someone else wrote |
+| `x` | Dismiss the selected agent thread |
 
-Remote rows the reviewer has not seen yet end in `new` ([GITHUB.md](GITHUB.md#new-and-seen-comments)).
+A row the reviewer has not seen yet reads `new` right after its type letter, before the path
+(`N new ● src/main.rs:42`), so the tag stays in view however long the path is
+([GITHUB.md](GITHUB.md#new-and-seen-comments), [REVIEW_CLI.md](REVIEW_CLI.md#new-and-seen-agent-comments)).
 
 ## Review actions
 
@@ -209,7 +225,8 @@ Remote rows the reviewer has not seen yet end in `new` ([GITHUB.md](GITHUB.md#ne
 |-----|--------|
 | `r` | Toggle file reviewed (on the PR description: mark it reviewed and collapse it to one row) |
 | `R` | Toggle hunk reviewed (marking a file's last open hunk reviews the file); the hunk folds to its header, except in an opened reviewed file, where its code shows dimmed |
-| `s` | Mark the remote comment at the cursor seen, or new again (PR mode; [GITHUB.md](GITHUB.md#new-and-seen-comments)) |
+| `x` | Dismiss the thread of the agent comment at the cursor, or restore it: it leaves the diff, the navigator, the counts, the submit and the export ([REVIEW_CLI.md](REVIEW_CLI.md#dismissing-an-agent-thread)) |
+| `s` | Mark the comment at the cursor seen, or new again: a remote comment ([GITHUB.md](GITHUB.md#new-and-seen-comments)), or the thread of a local comment someone else wrote ([REVIEW_CLI.md](REVIEW_CLI.md#new-and-seen-agent-comments)) |
 | `Space` | Expand / collapse the file under the cursor, independent of reviewed/generated status (diff panel; no effect in single-file view; also `Space` on a file row in the tree) |
 | `c` | Add line comment (or file comment if not on a diff line) |
 | `C` | Add file comment |
@@ -363,7 +380,8 @@ In command mode,
 | `:clipq` | Copy review to clipboard and quit without saving, like `:q!` (stays open when nothing was copied) |
 | `:file <path>` | Write the same review to `<path>`, replacing any file there (`~/` means home) |
 | `:copy-url` | Copy the open PR URL to clipboard (PR mode) |
-| `:summary` | Show all pending local-draft comments, or with `a` every comment of the review (and in PR mode the new remote ones); `j`/`k` select, `dd` deletes, `s` marks seen, and `Enter` jumps |
+| `:summary` | Show all pending local-draft comments, or with `a` every comment of the review, then the ones not yet marked seen; `j`/`k` select, `dd` deletes, `s` marks seen, `x` dismisses or restores an agent thread, and `Enter` jumps |
+| `:marks` | List the hunks agents marked reviewed, in batches (one agent, one reason: `Claude · Imports   14 hunks · 9 files`), each batch followed by its hunks that this view contains, as `path:line`; `j`/`k` select, `Enter` jumps to a hunk (or a batch's first), revealing it, `x` unmarks a batch (all its marks, in view or not) or a hunk, `Esc` / `q` close. No default key (`agent-marks`) |
 | `:diff` | Toggle diff view (unified / side-by-side) |
 | `:theme` | Open the runtime theme picker (live preview; `/` filters, `Enter` keeps it for the session, `Esc` reverts) |
 | `:theme <name>` | Apply `<name>` for this session directly, without opening the picker |
@@ -384,8 +402,9 @@ In command mode,
 | `:comments hide` | Hide remote comments in PR mode |
 | `:set hiddenauthors` (`:comments showhidden`) / `:set nohiddenauthors` | Show / hide again the comments of authors `comment_authors` hides (PR mode, this session only) |
 | `:set hiddenauthors!` | Toggle showing comments by hidden authors |
-| `:seen` | Mark the remote comment at the cursor seen, or new again (PR mode) |
-| `:seen all` | Mark every remote comment seen (PR mode) |
+| `:seen` | Mark the comment at the cursor seen, or new again (a remote comment, or a local one someone else wrote) |
+| `:dismiss` | Dismiss the agent thread at the cursor, or restore it (same as `x`) |
+| `:seen all` | Mark every remote comment, and every local comment someone else wrote, seen |
 | `:set wrap` | Enable line wrap in diff view |
 | `:set wrap!` (`:wrap`) | Toggle line wrap in diff view |
 | `:set relativenumber` / `:set norelativenumber` | Enable / disable relative rendered-row numbers |
@@ -456,10 +475,14 @@ submitted comments are read-only, so `dd` leaves them alone. Comments by authors
 `:set hiddenauthors` draws them. In a thread the diff draws in part, each hidden comment carries
 its own `@author · hidden` line.
 
-In PR mode `a` goes on from All to **New**: the remote entries you have not marked seen, in
-All's order, then back to Pending. Every remote entry of All and New that is new carries
-` · new`. `s` marks the selected remote entry seen (again: new); in New it then leaves the list.
-See [GITHUB.md](GITHUB.md#new-and-seen-comments).
+`a` goes on from All to **New**: the entries you have not marked seen (remote comments, and
+local comments someone else wrote), in All's order, then back to Pending. Every entry of All and
+New that is new carries ` · new`. `s` marks the selected entry seen (again: new); in New it then
+leaves the list. `s` on a local comment marks its whole thread. `x` dismisses the selected agent
+thread, or restores it; dismissed threads are listed in All only, dimmed with ` · dismissed`
+([REVIEW_CLI.md](REVIEW_CLI.md#dismissing-an-agent-thread)). See
+[GITHUB.md](GITHUB.md#new-and-seen-comments) and
+[REVIEW_CLI.md](REVIEW_CLI.md#new-and-seen-agent-comments).
 
 The theme picker lists every bundled theme plus any local `*.toml` themes in the theme directory.
 `j`/`k` move the selection and immediately repaint the UI with that theme (live preview) without

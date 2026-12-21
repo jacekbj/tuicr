@@ -32,9 +32,10 @@ pub fn thread_root(comment: &Comment) -> &str {
 }
 
 /// Whether the comment is submitted to the forge and included in the export:
-/// it starts a thread, and that thread is not a question for an agent.
+/// it starts a thread, and that thread is not a question for an agent and not
+/// dismissed.
 pub fn is_shared(comment: &Comment) -> bool {
-    comment.reply_to.is_none() && !is_ask(&comment.comment_type)
+    comment.reply_to.is_none() && !is_ask(&comment.comment_type) && !comment.dismissed
 }
 
 /// Whether the session holds a comment that [`is_shared`]. Without replies
@@ -184,6 +185,7 @@ pub fn add_reply_to_session(
     reply.line_range = anchor.line_range;
     reply.line_context = anchor.line_context.clone();
     reply.commit_id = anchor.commit_id.clone();
+    reply.dismissed = anchor.dismissed;
     reply.reply_to = Some(root_id);
 
     let comments = comment_list_mut(session, &location).expect("location was just found");
@@ -191,14 +193,76 @@ pub fn add_reply_to_session(
     Ok(reply)
 }
 
+/// Set the dismissed flag on every comment of the thread that starts with
+/// `root_id`. Returns how many comments changed.
+pub fn set_thread_dismissed(session: &mut ReviewSession, root_id: &str, dismissed: bool) -> usize {
+    fn set(comments: &mut [Comment], root_id: &str, dismissed: bool) -> usize {
+        let mut changed = 0;
+        for comment in comments
+            .iter_mut()
+            .filter(|c| thread_root(c) == root_id && c.dismissed != dismissed)
+        {
+            comment.dismissed = dismissed;
+            changed += 1;
+        }
+        changed
+    }
+    let mut changed = set(&mut session.review_comments, root_id, dismissed);
+    for review in session.files.values_mut() {
+        changed += set(&mut review.file_comments, root_id, dismissed);
+        for comments in review.line_comments.values_mut() {
+            changed += set(comments, root_id, dismissed);
+        }
+    }
+    changed
+}
+
+/// Give every reply the dismissed flag of its thread's first comment, so a
+/// reply that lands from outside after the thread was dismissed (an agent
+/// answering while the reviewer dismisses it) or restored does not show up
+/// alone, or stay hidden in a live thread. Returns how many comments
+/// changed.
+pub fn align_dismissed_replies(session: &mut ReviewSession) -> usize {
+    fn align(comments: &mut [Comment]) -> usize {
+        let roots: Vec<(String, bool)> = comments
+            .iter()
+            .filter(|c| c.reply_to.is_none())
+            .map(|c| (c.id.clone(), c.dismissed))
+            .collect();
+        let mut changed = 0;
+        for reply in comments.iter_mut() {
+            let Some(root_id) = reply.reply_to.as_deref() else {
+                continue;
+            };
+            let Some((_, dismissed)) = roots.iter().find(|(id, _)| id == root_id) else {
+                continue;
+            };
+            if reply.dismissed != *dismissed {
+                reply.dismissed = *dismissed;
+                changed += 1;
+            }
+        }
+        changed
+    }
+    let mut changed = align(&mut session.review_comments);
+    for review in session.files.values_mut() {
+        changed += align(&mut review.file_comments);
+        for comments in review.line_comments.values_mut() {
+            changed += align(comments);
+        }
+    }
+    changed
+}
+
 /// Delete every comment whose type is in `types`, with the replies of those
-/// that start a thread. Comments already pushed to the forge are kept.
+/// that start a thread. Comments already pushed to the forge, and dismissed
+/// ones, are kept.
 /// Returns the number of comments removed.
 pub fn clear_comment_types(session: &mut ReviewSession, types: &[CommentType]) -> usize {
     fn clear(comments: &mut Vec<Comment>, types: &[CommentType]) -> usize {
         let ids: Vec<String> = comments
             .iter()
-            .filter(|c| !c.is_locked() && types.contains(&c.comment_type))
+            .filter(|c| !c.is_locked() && !c.dismissed && types.contains(&c.comment_type))
             .map(|c| c.id.clone())
             .collect();
         let mut removed = 0;
@@ -253,8 +317,9 @@ pub fn threads(session: &ReviewSession) -> Vec<Thread<'_>> {
     out
 }
 
-/// Threads that hold a comment of `ask_type` and whose newest comment is not
-/// by `agent`: the questions an agent watching the review still has to answer.
+/// Threads that hold a comment of `ask_type`, are not dismissed, and whose
+/// newest comment is not by `agent`: the questions an agent watching the
+/// review still has to answer.
 pub fn threads_waiting_for<'a>(
     session: &'a ReviewSession,
     ask_type: &CommentType,
@@ -264,6 +329,7 @@ pub fn threads_waiting_for<'a>(
         .into_iter()
         .filter(|thread| {
             thread.comments.iter().any(|c| &c.comment_type == ask_type)
+                && !thread.comments.iter().any(|c| c.dismissed)
                 && thread
                     .comments
                     .last()

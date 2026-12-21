@@ -3,7 +3,9 @@ use std::path::{Path, PathBuf};
 use chrono::{DateTime, Utc};
 
 use crate::error::{Result, TuicrError};
-use crate::model::{ClearScope, Comment, CommentType, LineRange, LineSide, ReviewSession};
+use crate::model::{
+    AgentUnmark, ClearScope, Comment, CommentType, LineRange, LineSide, ReviewSession,
+};
 use crate::persistence::manifest::{ManifestEntry, ManifestKind};
 use crate::persistence::storage;
 pub use crate::persistence::storage::DeleteOutcome;
@@ -85,13 +87,30 @@ impl ReviewStore {
     }
 
     /// Delete one comment by id from a persisted session.
-    pub fn delete_comment(&self, session_ref: &SessionRef, comment_id: &str) -> Result<bool> {
+    /// Delete a draft comment. A comment of a dismissed thread is refused
+    /// unless `force`: it is the record that keeps a later review from
+    /// raising the same finding again.
+    pub fn delete_comment(
+        &self,
+        session_ref: &SessionRef,
+        comment_id: &str,
+        force: bool,
+    ) -> Result<bool> {
         let reviews_dir = self.reviews_dir()?;
         let (_session, removed) =
             storage::update_session_in_dir(session_ref.path(), &reviews_dir, |session| {
                 let Some(location) = session.find_comment_by_id(comment_id) else {
                     return Ok(false);
                 };
+                let dismissed = session
+                    .comment_at(&location)
+                    .is_some_and(|comment| comment.dismissed);
+                if dismissed && !force {
+                    return Err(TuicrError::InvalidInput(format!(
+                        "comment '{comment_id}' is dismissed: keep it so the finding is not \
+                         raised again, or pass --force to delete it"
+                    )));
+                }
                 if session.remove_comment(&location) {
                     Ok(true)
                 } else {
@@ -157,6 +176,38 @@ impl ReviewStore {
                 Ok(session.clear_comments(scope))
             })?;
         Ok(counts)
+    }
+
+    /// Mark hunks reviewed on an agent's behalf and save the session. See
+    /// [`mark_hunks_in_session`].
+    pub fn mark_hunks(
+        &self,
+        session_ref: &SessionRef,
+        ids: &[String],
+        by: &str,
+        reason: &str,
+    ) -> Result<MarkHunksOutcome> {
+        let reviews_dir = self.reviews_dir()?;
+        let (_session, outcome) =
+            storage::update_session_in_dir(session_ref.path(), &reviews_dir, |session| {
+                mark_hunks_in_session(session, ids, by, reason)
+            })?;
+        Ok(outcome)
+    }
+
+    /// Remove an agent's hunk marks and save the session. See
+    /// [`unmark_hunks_in_session`].
+    pub fn unmark_hunks(
+        &self,
+        session_ref: &SessionRef,
+        selector: &UnmarkSelector,
+    ) -> Result<UnmarkHunksOutcome> {
+        let reviews_dir = self.reviews_dir()?;
+        let (_session, outcome) =
+            storage::update_session_in_dir(session_ref.path(), &reviews_dir, |session| {
+                unmark_hunks_in_session(session, selector)
+            })?;
+        Ok(outcome)
     }
 
     /// Delete a persisted session and prune its manifest entry, unless a
@@ -379,6 +430,109 @@ pub fn add_comment_to_session(
     Ok(comment)
 }
 
+/// Split a hunk id, `<path>@<hunk key>`, on its last `@`: a path may hold
+/// `@`, a hunk key never does.
+pub fn parse_hunk_id(id: &str) -> Result<(PathBuf, String)> {
+    match id.rsplit_once('@') {
+        Some((path, key)) if !path.is_empty() && !key.is_empty() => {
+            Ok((PathBuf::from(path), key.to_string()))
+        }
+        _ => Err(TuicrError::InvalidInput(format!(
+            "'{id}' is not a hunk id: expected <path>@<hunk key>, as `tuicr review hunks` prints"
+        ))),
+    }
+}
+
+/// Result of [`mark_hunks_in_session`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MarkHunksOutcome {
+    /// Hunks newly marked reviewed.
+    pub marked: usize,
+    /// Hunks already reviewed, by anyone: left as they were.
+    pub already_reviewed: usize,
+    /// Ids whose path is not a file of the session.
+    pub unknown: Vec<String>,
+}
+
+/// Mark the hunks named by `ids` reviewed on behalf of the agent `by`. The
+/// session file alone decides: a key the diff does not hold is harmless, the
+/// TUI prunes it on load. Nothing is changed when an id is malformed.
+pub fn mark_hunks_in_session(
+    session: &mut ReviewSession,
+    ids: &[String],
+    by: &str,
+    reason: &str,
+) -> Result<MarkHunksOutcome> {
+    let reason =
+        crate::model::HunkMark::normalize_reason(reason).map_err(TuicrError::InvalidInput)?;
+    let parsed = ids
+        .iter()
+        .map(|id| parse_hunk_id(id))
+        .collect::<Result<Vec<_>>>()?;
+    let mut outcome = MarkHunksOutcome::default();
+    for (id, (path, key)) in ids.iter().zip(parsed) {
+        match session.mark_hunks_by_agent(&path, [key], by, &reason) {
+            Some((marked, already)) => {
+                outcome.marked += marked;
+                outcome.already_reviewed += already;
+            }
+            None => outcome.unknown.push(id.clone()),
+        }
+    }
+    Ok(outcome)
+}
+
+/// Which agent marks [`unmark_hunks_in_session`] removes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UnmarkSelector {
+    /// The marks of these hunk ids.
+    Ids(Vec<String>),
+    /// Every mark whose reason is exactly this.
+    Reason(String),
+    /// Every agent mark.
+    All,
+}
+
+/// Result of [`unmark_hunks_in_session`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct UnmarkHunksOutcome {
+    /// Agent marks removed.
+    pub unmarked: usize,
+    /// Selected hunks the reviewer marked: still reviewed.
+    pub left_user_marks: usize,
+    /// Selected hunks that were not marked reviewed.
+    pub not_marked: usize,
+}
+
+/// Remove agent marks from the session. The reviewer's own marks are never
+/// touched. Nothing is changed when an id is malformed.
+pub fn unmark_hunks_in_session(
+    session: &mut ReviewSession,
+    selector: &UnmarkSelector,
+) -> Result<UnmarkHunksOutcome> {
+    let mut outcome = UnmarkHunksOutcome::default();
+    match selector {
+        UnmarkSelector::Ids(ids) => {
+            let parsed = ids
+                .iter()
+                .map(|id| parse_hunk_id(id))
+                .collect::<Result<Vec<_>>>()?;
+            for (path, key) in parsed {
+                match session.unmark_agent_hunk(&path, &key) {
+                    AgentUnmark::Removed => outcome.unmarked += 1,
+                    AgentUnmark::UserMark => outcome.left_user_marks += 1,
+                    AgentUnmark::NotMarked => outcome.not_marked += 1,
+                }
+            }
+        }
+        UnmarkSelector::Reason(reason) => {
+            outcome.unmarked = session.unmark_agent_hunks(Some(reason));
+        }
+        UnmarkSelector::All => outcome.unmarked = session.unmark_agent_hunks(None),
+    }
+    Ok(outcome)
+}
+
 fn file_review_mut<'a>(
     session: &'a mut ReviewSession,
     path: &Path,
@@ -407,6 +561,42 @@ mod tests {
     }
 
     #[test]
+    fn should_refuse_to_delete_a_dismissed_comment_unless_forced() {
+        let temp = tempdir().unwrap();
+        let store = ReviewStore::with_reviews_dir(temp.path().join("reviews"));
+        let mut session = test_session(PathBuf::from("/repo"));
+        let mut comment = Comment::new("note".to_string(), CommentType::from_id("note"), None);
+        comment.dismissed = true;
+        let comment_id = comment.id.clone();
+        session.review_comments.push(comment);
+        let session_ref = store.save_review(&session).unwrap();
+
+        let refused = store.delete_comment(&session_ref, &comment_id, false);
+
+        assert!(refused.unwrap_err().to_string().contains("dismissed"));
+        assert_eq!(
+            store
+                .get_review(&session_ref)
+                .unwrap()
+                .review_comments
+                .len(),
+            1
+        );
+        assert!(
+            store
+                .delete_comment(&session_ref, &comment_id, true)
+                .unwrap()
+        );
+        assert!(
+            store
+                .get_review(&session_ref)
+                .unwrap()
+                .review_comments
+                .is_empty()
+        );
+    }
+
+    #[test]
     fn should_delete_comment_by_id_through_store() {
         let temp = tempdir().unwrap();
         let store = ReviewStore::with_reviews_dir(temp.path().join("reviews"));
@@ -416,12 +606,18 @@ mod tests {
         session.review_comments.push(comment);
         let session_ref = store.save_review(&session).unwrap();
 
-        let deleted = store.delete_comment(&session_ref, &comment_id).unwrap();
+        let deleted = store
+            .delete_comment(&session_ref, &comment_id, false)
+            .unwrap();
 
         assert!(deleted);
         let loaded = store.get_review(&session_ref).unwrap();
         assert!(loaded.review_comments.is_empty());
-        assert!(!store.delete_comment(&session_ref, &comment_id).unwrap());
+        assert!(
+            !store
+                .delete_comment(&session_ref, &comment_id, false)
+                .unwrap()
+        );
     }
 
     #[test]
@@ -485,7 +681,7 @@ mod tests {
         session.review_comments.push(comment);
         let session_ref = store.save_review(&session).unwrap();
 
-        let result = store.delete_comment(&session_ref, &comment_id);
+        let result = store.delete_comment(&session_ref, &comment_id, false);
 
         assert!(matches!(result, Err(TuicrError::InvalidInput(_))));
         let loaded = store.get_review(&session_ref).unwrap();
@@ -577,6 +773,162 @@ mod tests {
         .unwrap_err();
 
         assert!(matches!(err, TuicrError::InvalidInput(_)));
+    }
+
+    #[test]
+    fn should_split_a_hunk_id_on_its_last_at_sign() {
+        let (path, key) = parse_hunk_id("src/main.rs@hunk-content-v1:00aa:0").unwrap();
+        assert_eq!(path, PathBuf::from("src/main.rs"));
+        assert_eq!(key, "hunk-content-v1:00aa:0");
+
+        let (path, key) = parse_hunk_id("packages/@scope/pkg/index.ts@k1").unwrap();
+        assert_eq!(path, PathBuf::from("packages/@scope/pkg/index.ts"));
+        assert_eq!(key, "k1");
+
+        for bad in ["src/main.rs", "@key", "src/main.rs@", ""] {
+            assert!(
+                matches!(parse_hunk_id(bad), Err(TuicrError::InvalidInput(_))),
+                "{bad:?}"
+            );
+        }
+    }
+
+    fn ids(values: &[&str]) -> Vec<String> {
+        values.iter().map(|id| id.to_string()).collect()
+    }
+
+    #[test]
+    fn should_mark_hunk_ids_counting_reviewed_and_unknown_ones() {
+        let mut session = test_session(PathBuf::from("/repo"));
+        session
+            .get_file_mut(&PathBuf::from("src/main.rs"))
+            .unwrap()
+            .reviewed_hunks
+            .insert("by-user".to_string());
+
+        let outcome = mark_hunks_in_session(
+            &mut session,
+            &ids(&[
+                "src/main.rs@a",
+                "src/main.rs@by-user",
+                "src/main.rs@a",
+                "src/other.rs@a",
+            ]),
+            "Claude",
+            " Imports ",
+        )
+        .unwrap();
+
+        assert_eq!(
+            outcome,
+            MarkHunksOutcome {
+                marked: 1,
+                already_reviewed: 2,
+                unknown: ids(&["src/other.rs@a"]),
+            }
+        );
+        let path = PathBuf::from("src/main.rs");
+        let mark = session.agent_hunk_mark(&path, "a").unwrap();
+        assert_eq!(
+            (mark.by.as_str(), mark.reason.as_str()),
+            ("Claude", "Imports")
+        );
+        assert!(session.agent_hunk_mark(&path, "by-user").is_none());
+        assert!(session.is_hunk_reviewed(&path, "a"));
+    }
+
+    #[test]
+    fn should_change_nothing_when_a_hunk_id_is_malformed_or_the_reason_is_bad() {
+        let mut session = test_session(PathBuf::from("/repo"));
+
+        let malformed =
+            mark_hunks_in_session(&mut session, &ids(&["src/main.rs@a", "oops"]), "c", "r");
+        let blank = mark_hunks_in_session(&mut session, &ids(&["src/main.rs@a"]), "c", "  ");
+        let long = mark_hunks_in_session(
+            &mut session,
+            &ids(&["src/main.rs@a"]),
+            "c",
+            &"x".repeat(121),
+        );
+
+        assert!(matches!(malformed, Err(TuicrError::InvalidInput(_))));
+        assert!(matches!(blank, Err(TuicrError::InvalidInput(_))));
+        assert!(long.unwrap_err().to_string().contains("short label"));
+        assert!(!session.has_reviewed_state());
+    }
+
+    #[test]
+    fn should_unmark_by_id_reason_or_all_leaving_reviewer_marks_alone() {
+        let build = || {
+            let mut session = test_session(PathBuf::from("/repo"));
+            mark_hunks_in_session(&mut session, &ids(&["src/main.rs@a"]), "c", "Imports").unwrap();
+            mark_hunks_in_session(&mut session, &ids(&["src/main.rs@b"]), "c", "Fixtures").unwrap();
+            session
+                .get_file_mut(&PathBuf::from("src/main.rs"))
+                .unwrap()
+                .reviewed_hunks
+                .insert("mine".to_string());
+            session
+        };
+
+        let mut session = build();
+        let by_id = unmark_hunks_in_session(
+            &mut session,
+            &UnmarkSelector::Ids(ids(&[
+                "src/main.rs@a",
+                "src/main.rs@mine",
+                "src/main.rs@zzz",
+            ])),
+        )
+        .unwrap();
+        assert_eq!(
+            by_id,
+            UnmarkHunksOutcome {
+                unmarked: 1,
+                left_user_marks: 1,
+                not_marked: 1
+            }
+        );
+        assert!(session.is_hunk_reviewed(&PathBuf::from("src/main.rs"), "mine"));
+        assert!(session.is_hunk_reviewed(&PathBuf::from("src/main.rs"), "b"));
+
+        let mut session = build();
+        let by_reason =
+            unmark_hunks_in_session(&mut session, &UnmarkSelector::Reason("Imports".into()))
+                .unwrap();
+        assert_eq!(by_reason.unmarked, 1);
+        assert_eq!(session.agent_marked_hunk_count(), 1);
+
+        let mut session = build();
+        let all = unmark_hunks_in_session(&mut session, &UnmarkSelector::All).unwrap();
+        assert_eq!(all.unmarked, 2);
+        assert!(session.is_hunk_reviewed(&PathBuf::from("src/main.rs"), "mine"));
+
+        let err = unmark_hunks_in_session(&mut session, &UnmarkSelector::Ids(ids(&["bad"])));
+        assert!(matches!(err, Err(TuicrError::InvalidInput(_))));
+    }
+
+    #[test]
+    fn should_save_hunk_marks_and_unmarks_through_the_store() {
+        let temp = tempdir().unwrap();
+        let store = ReviewStore::with_reviews_dir(temp.path().join("reviews"));
+        let session_ref = store
+            .save_review(&test_session(PathBuf::from("/repo")))
+            .unwrap();
+
+        let marked = store
+            .mark_hunks(&session_ref, &ids(&["src/main.rs@a"]), "Claude", "Imports")
+            .unwrap();
+        assert_eq!(marked.marked, 1);
+        let loaded = store.get_review(&session_ref).unwrap();
+        assert!(loaded.is_hunk_reviewed(&PathBuf::from("src/main.rs"), "a"));
+        assert_eq!(loaded.agent_marked_hunk_count(), 1);
+
+        let unmarked = store
+            .unmark_hunks(&session_ref, &UnmarkSelector::All)
+            .unwrap();
+        assert_eq!(unmarked.unmarked, 1);
+        assert!(!store.get_review(&session_ref).unwrap().has_reviewed_state());
     }
 
     #[test]

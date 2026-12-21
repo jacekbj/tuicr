@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
 
 use super::comment::{Comment, LineSide};
-use super::diff_types::{DiffFile, FileStatus};
+use super::diff_types::{DiffFile, DiffHunk, FileStatus};
 use crate::forge::remote_comments::PrCommentsVisibility;
 use crate::forge::traits::PrSessionKey;
 
@@ -111,6 +111,51 @@ mod path_codec {
     }
 }
 
+/// Who marked a hunk reviewed in place of the reviewer, and why. The hunk's
+/// key is also in [`FileReview::reviewed_hunks`], so every reader of reviewed
+/// hunks treats it like a hunk the reviewer marked with `R`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HunkMark {
+    /// The agent's name, as `--username` gave it.
+    pub by: String,
+    /// A short label the reviewer recognises, e.g. "Imports".
+    pub reason: String,
+}
+
+impl HunkMark {
+    /// Longest reason, in characters: it is a label on the hunk, not an
+    /// explanation.
+    pub const MAX_REASON_CHARS: usize = 120;
+
+    /// Trim a reason and check it is a short, non-empty label.
+    pub fn normalize_reason(reason: &str) -> Result<String, String> {
+        let reason = reason.trim();
+        if reason.is_empty() {
+            return Err("--reason cannot be empty: give a short label such as \"Imports\"".into());
+        }
+        let chars = reason.chars().count();
+        if chars > Self::MAX_REASON_CHARS {
+            return Err(format!(
+                "--reason is {chars} characters; it is a short label shown on the hunk, \
+                 not an explanation (at most {})",
+                Self::MAX_REASON_CHARS
+            ));
+        }
+        Ok(reason.to_string())
+    }
+}
+
+/// What [`FileReview::unmark_agent_hunk`] found for a hunk key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgentUnmark {
+    /// An agent's mark was removed.
+    Removed,
+    /// The reviewer marked the hunk: it stays reviewed.
+    UserMark,
+    /// The hunk is not marked reviewed.
+    NotMarked,
+}
+
 /// One file's review state within a session.
 ///
 /// A file-level reviewed mark (`r`) covers the diff that was on screen when it
@@ -127,6 +172,11 @@ pub struct FileReview {
     pub file_comments: Vec<Comment>,
     pub line_comments: HashMap<u32, Vec<Comment>>,
     pub reviewed_hunks: BTreeSet<String>,
+    /// Hunks of `reviewed_hunks` that an agent marked, with who and why. A key
+    /// missing from `reviewed_hunks` is stale: whoever unmarks or prunes a
+    /// hunk key calls [`FileReview::prune_agent_marks`]. A mark the reviewer
+    /// made with `R` has no entry here.
+    pub agent_hunk_marks: BTreeMap<String, HunkMark>,
     /// Review keys of the diff views this file was marked reviewed in.
     pub reviewed_diffs: BTreeSet<u64>,
     /// Content hash of the file's diff over the session's full scope, as last
@@ -151,6 +201,8 @@ struct FileReviewRecord {
     line_comments: HashMap<u32, Vec<Comment>>,
     #[serde(default)]
     reviewed_hunks: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    agent_hunk_marks: BTreeMap<String, HunkMark>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     reviewed_diffs: Option<BTreeSet<u64>>,
     #[serde(default)]
@@ -166,15 +218,18 @@ impl From<FileReviewRecord> for FileReview {
                 _ => BTreeSet::new(),
             }
         });
-        Self {
+        let mut review = Self {
             path: record.path,
             status: record.status,
             file_comments: record.file_comments,
             line_comments: record.line_comments,
             reviewed_hunks: record.reviewed_hunks,
+            agent_hunk_marks: record.agent_hunk_marks,
             reviewed_diffs,
             content_hash: record.content_hash,
-        }
+        };
+        review.prune_agent_marks();
+        review
     }
 }
 
@@ -187,6 +242,7 @@ impl From<FileReview> for FileReviewRecord {
             file_comments: review.file_comments,
             line_comments: review.line_comments,
             reviewed_hunks: review.reviewed_hunks,
+            agent_hunk_marks: review.agent_hunk_marks,
             reviewed_diffs: Some(review.reviewed_diffs),
             content_hash: review.content_hash,
         }
@@ -201,6 +257,7 @@ impl FileReview {
             file_comments: Vec::new(),
             line_comments: HashMap::new(),
             reviewed_hunks: BTreeSet::new(),
+            agent_hunk_marks: BTreeMap::new(),
             reviewed_diffs: BTreeSet::new(),
             content_hash: Some(content_hash),
         }
@@ -251,12 +308,125 @@ impl FileReview {
 
     pub fn toggle_hunk_reviewed(&mut self, key: String) -> bool {
         if self.reviewed_hunks.contains(&key) {
-            self.reviewed_hunks.remove(&key);
+            self.unmark_hunk(&key);
             false
         } else {
             self.reviewed_hunks.insert(key);
             true
         }
+    }
+
+    /// Clear the reviewed mark of a hunk, whoever made it. Returns whether the
+    /// hunk was marked.
+    pub fn unmark_hunk(&mut self, key: &str) -> bool {
+        self.agent_hunk_marks.remove(key);
+        self.reviewed_hunks.remove(key)
+    }
+
+    /// The agent's mark on the hunk with this key, if an agent marked it.
+    pub fn agent_mark(&self, key: &str) -> Option<&HunkMark> {
+        self.agent_hunk_marks.get(key)
+    }
+
+    /// Mark hunks reviewed on behalf of an agent. A key that is already
+    /// reviewed, by anyone, is left as it is. Returns `(marked,
+    /// already_reviewed)`.
+    pub fn mark_hunks_by_agent<I>(&mut self, keys: I, by: &str, reason: &str) -> (usize, usize)
+    where
+        I: IntoIterator<Item = String>,
+    {
+        let (mut marked, mut already) = (0, 0);
+        for key in keys {
+            if self.reviewed_hunks.contains(&key) {
+                already += 1;
+                continue;
+            }
+            self.agent_hunk_marks.insert(
+                key.clone(),
+                HunkMark {
+                    by: by.to_string(),
+                    reason: reason.to_string(),
+                },
+            );
+            self.reviewed_hunks.insert(key);
+            marked += 1;
+        }
+        (marked, already)
+    }
+
+    /// Remove an agent's mark from one hunk. The reviewer's own marks stay.
+    pub fn unmark_agent_hunk(&mut self, key: &str) -> AgentUnmark {
+        if self.agent_hunk_marks.contains_key(key) {
+            self.unmark_hunk(key);
+            AgentUnmark::Removed
+        } else if self.reviewed_hunks.contains(key) {
+            AgentUnmark::UserMark
+        } else {
+            AgentUnmark::NotMarked
+        }
+    }
+
+    /// Remove the agent marks whose reason is exactly `reason`; `None` removes
+    /// every agent mark. Returns how many were removed.
+    pub fn unmark_agent_hunks(&mut self, reason: Option<&str>) -> usize {
+        let keys: Vec<String> = self
+            .agent_hunk_marks
+            .iter()
+            .filter(|(_, mark)| reason.is_none_or(|reason| mark.reason == reason))
+            .map(|(key, _)| key.clone())
+            .collect();
+        for key in &keys {
+            self.unmark_hunk(key);
+        }
+        keys.len()
+    }
+
+    /// Remove the agent marks made by `by` with exactly this `reason`: one
+    /// batch of `:marks`. Returns how many were removed.
+    pub fn unmark_agent_batch(&mut self, by: &str, reason: &str) -> usize {
+        let keys: Vec<String> = self
+            .agent_hunk_marks
+            .iter()
+            .filter(|(_, mark)| mark.by == by && mark.reason == reason)
+            .map(|(key, _)| key.clone())
+            .collect();
+        for key in &keys {
+            self.unmark_hunk(key);
+        }
+        keys.len()
+    }
+
+    /// Non-dismissed line comments of this file that touch a line of `hunk`,
+    /// on the side the comment was made on. A range comment counts when any
+    /// line of its range is in the hunk. The one definition of "a comment is
+    /// on this hunk": `tuicr review hunks` reports it, and the TUI reopens an
+    /// agent-marked hunk that has one.
+    pub fn hunk_live_comment_count(&self, hunk: &DiffHunk) -> usize {
+        let inside = |start: u32, count: u32, line_start: u32, line_end: u32| {
+            count > 0 && line_start < start + count && line_end >= start
+        };
+        self.line_comments
+            .iter()
+            .flat_map(|(line, comments)| comments.iter().map(move |comment| (*line, comment)))
+            .filter(|(_, comment)| !comment.dismissed)
+            .filter(|(line, comment)| {
+                let (first, last) = comment
+                    .line_range
+                    .map_or((*line, *line), |range| (range.start, range.end));
+                match comment.side.unwrap_or(LineSide::New) {
+                    LineSide::New => inside(hunk.new_start, hunk.new_count, first, last),
+                    LineSide::Old => inside(hunk.old_start, hunk.old_count, first, last),
+                }
+            })
+            .count()
+    }
+
+    /// Drop agent marks whose hunk is no longer marked reviewed. Call it
+    /// wherever `reviewed_hunks` is pruned.
+    pub fn prune_agent_marks(&mut self) {
+        let reviewed = &self.reviewed_hunks;
+        self.agent_hunk_marks
+            .retain(|key, _| reviewed.contains(key));
     }
 }
 
@@ -319,8 +489,9 @@ pub struct ReviewSession {
     /// deserialize as `false`.
     #[serde(default)]
     pub pr_description_reviewed: bool,
-    /// PR mode only: remote comments the reviewer marked seen, from the
-    /// comment's forge id to the `body_fingerprint` it had then. A comment is
+    /// Comments the reviewer marked seen, from the comment's id to the
+    /// `body_fingerprint` it had then: remote PR comments (forge id), and
+    /// local comments someone else wrote (the comment's uuid). A comment is
     /// new while its id is missing or its body has changed since. Carried to
     /// new heads unconditionally, like `pr_description_reviewed`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -380,7 +551,7 @@ impl ReviewSession {
             .count()
     }
 
-    /// Reviewed marks, or (PR mode) seen marks on remote comments: state
+    /// Reviewed marks, or seen marks on remote or agent comments: state
     /// worth keeping a session for even without comments.
     pub fn has_reviewed_state(&self) -> bool {
         self.pr_description_reviewed
@@ -416,6 +587,7 @@ impl ReviewSession {
             review
                 .reviewed_hunks
                 .retain(|key| valid_hunks.contains(key));
+            review.prune_agent_marks();
         }
         invalidated
     }
@@ -580,6 +752,7 @@ impl ReviewSession {
                 }
                 file.reviewed_diffs.clear();
                 file.reviewed_hunks.clear();
+                file.agent_hunk_marks.clear();
             }
         }
         // The PR description's mark is reset too, but it is not a file, so it
@@ -611,6 +784,101 @@ impl ReviewSession {
         self.files
             .get(path)
             .is_some_and(|review| review.reviewed_hunks.contains(key))
+    }
+
+    /// The agent's mark on a hunk, if an agent marked it.
+    pub fn agent_hunk_mark(&self, path: &PathBuf, key: &str) -> Option<&HunkMark> {
+        self.files.get(path)?.agent_mark(key)
+    }
+
+    /// Mark hunks of `path` reviewed on behalf of an agent (see
+    /// [`FileReview::mark_hunks_by_agent`]). `None` when the session has no
+    /// such file.
+    pub fn mark_hunks_by_agent<I>(
+        &mut self,
+        path: &PathBuf,
+        keys: I,
+        by: &str,
+        reason: &str,
+    ) -> Option<(usize, usize)>
+    where
+        I: IntoIterator<Item = String>,
+    {
+        let review = self.files.get_mut(path)?;
+        let counts = review.mark_hunks_by_agent(keys, by, reason);
+        if counts.0 > 0 {
+            self.updated_at = Utc::now();
+        }
+        Some(counts)
+    }
+
+    /// Remove an agent's mark from one hunk (see
+    /// [`FileReview::unmark_agent_hunk`]). A file the session lacks reads as
+    /// [`AgentUnmark::NotMarked`].
+    pub fn unmark_agent_hunk(&mut self, path: &PathBuf, key: &str) -> AgentUnmark {
+        let outcome = self
+            .files
+            .get_mut(path)
+            .map_or(AgentUnmark::NotMarked, |review| {
+                review.unmark_agent_hunk(key)
+            });
+        if outcome == AgentUnmark::Removed {
+            self.updated_at = Utc::now();
+        }
+        outcome
+    }
+
+    /// Remove the agent marks with exactly this reason across the session
+    /// (`None`: all of them). Returns how many were removed.
+    pub fn unmark_agent_hunks(&mut self, reason: Option<&str>) -> usize {
+        let removed: usize = self
+            .files
+            .values_mut()
+            .map(|review| review.unmark_agent_hunks(reason))
+            .sum();
+        if removed > 0 {
+            self.updated_at = Utc::now();
+        }
+        removed
+    }
+
+    /// Remove one batch of agent marks, every mark of `by` with exactly this
+    /// `reason`, across the session. Returns how many were removed.
+    pub fn unmark_agent_batch(&mut self, by: &str, reason: &str) -> usize {
+        let removed: usize = self
+            .files
+            .values_mut()
+            .map(|review| review.unmark_agent_batch(by, reason))
+            .sum();
+        if removed > 0 {
+            self.updated_at = Utc::now();
+        }
+        removed
+    }
+
+    /// Every agent mark of the session as `(path, hunk key, mark)`, ordered by
+    /// path, then key.
+    pub fn agent_hunk_marks(&self) -> Vec<(&PathBuf, &String, &HunkMark)> {
+        let mut marks: Vec<_> = self
+            .files
+            .iter()
+            .flat_map(|(path, review)| {
+                review
+                    .agent_hunk_marks
+                    .iter()
+                    .map(move |(key, mark)| (path, key, mark))
+            })
+            .collect();
+        marks.sort_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)));
+        marks
+    }
+
+    /// How many hunks agents marked reviewed.
+    pub fn agent_marked_hunk_count(&self) -> usize {
+        self.files
+            .values()
+            .map(|review| review.agent_hunk_marks.len())
+            .sum()
     }
 }
 
@@ -1512,5 +1780,250 @@ mod tests {
         assert_eq!(loaded.files[&bad].path, bad);
         assert!(loaded.files.contains_key(&PathBuf::from("src/main.rs")));
         assert!(json.contains("\"src/main.rs\""));
+    }
+
+    // ---- agent hunk marks ----------------------------------------------------
+
+    fn session_with_two_hunks() -> (ReviewSession, PathBuf, Vec<String>) {
+        let mut session = test_session();
+        let file = test_diff_file(
+            "src/main.rs",
+            vec![test_hunk(10, "first"), test_hunk(20, "second")],
+        );
+        session.add_diff_file(&file);
+        (
+            session,
+            file.display_path().clone(),
+            file.hunk_review_keys(),
+        )
+    }
+
+    #[test]
+    fn should_mark_hunks_for_an_agent_in_reviewed_hunks_and_the_side_map() {
+        let (mut session, path, keys) = session_with_two_hunks();
+
+        let counts = session.mark_hunks_by_agent(&path, [keys[0].clone()], "Claude", "Imports");
+
+        assert_eq!(counts, Some((1, 0)));
+        assert!(session.is_hunk_reviewed(&path, &keys[0]));
+        let mark = session.agent_hunk_mark(&path, &keys[0]).unwrap();
+        assert_eq!(
+            (mark.by.as_str(), mark.reason.as_str()),
+            ("Claude", "Imports")
+        );
+        assert!(session.agent_hunk_mark(&path, &keys[1]).is_none());
+        assert_eq!(session.agent_marked_hunk_count(), 1);
+        assert_eq!(session.agent_hunk_marks(), vec![(&path, &keys[0], mark)]);
+    }
+
+    #[test]
+    fn should_leave_an_already_reviewed_hunk_as_it_was_when_an_agent_marks_it() {
+        let (mut session, path, keys) = session_with_two_hunks();
+        session
+            .get_file_mut(&path)
+            .unwrap()
+            .toggle_hunk_reviewed(keys[0].clone());
+
+        let counts = session.mark_hunks_by_agent(&path, [keys[0].clone()], "Claude", "Imports");
+
+        assert_eq!(counts, Some((0, 1)));
+        assert!(session.agent_hunk_mark(&path, &keys[0]).is_none());
+        assert!(session.is_hunk_reviewed(&path, &keys[0]));
+        assert_eq!(
+            session.mark_hunks_by_agent(&PathBuf::from("nope.rs"), [keys[1].clone()], "a", "b"),
+            None
+        );
+    }
+
+    #[test]
+    fn should_clear_both_the_mark_and_the_entry_when_the_reviewer_toggles_the_hunk() {
+        let (mut session, path, keys) = session_with_two_hunks();
+        session.mark_hunks_by_agent(&path, keys.clone(), "Claude", "Imports");
+
+        let now_reviewed = session
+            .get_file_mut(&path)
+            .unwrap()
+            .toggle_hunk_reviewed(keys[0].clone());
+
+        assert!(!now_reviewed);
+        assert!(!session.is_hunk_reviewed(&path, &keys[0]));
+        assert!(session.agent_hunk_mark(&path, &keys[0]).is_none());
+        assert!(session.agent_hunk_mark(&path, &keys[1]).is_some());
+    }
+
+    #[test]
+    fn should_never_give_a_reviewer_mark_an_agent_entry() {
+        let (mut session, path, keys) = session_with_two_hunks();
+
+        session
+            .get_file_mut(&path)
+            .unwrap()
+            .toggle_hunk_reviewed(keys[0].clone());
+
+        assert!(session.is_hunk_reviewed(&path, &keys[0]));
+        assert!(session.agent_hunk_marks().is_empty());
+    }
+
+    #[test]
+    fn should_unmark_agent_marks_by_key_reason_or_all_and_keep_reviewer_marks() {
+        let (mut session, path, keys) = session_with_two_hunks();
+        let other = test_diff_file("src/lib.rs", vec![test_hunk(1, "lib")]);
+        session.add_diff_file(&other);
+        let other_path = other.display_path().clone();
+        let other_key = other.hunk_review_key(0).unwrap();
+        session.mark_hunks_by_agent(&path, [keys[0].clone()], "Claude", "Imports");
+        session.mark_hunks_by_agent(&path, [keys[1].clone()], "Claude", "Formatting");
+        session.mark_hunks_by_agent(&other_path, [other_key.clone()], "Claude", "Imports");
+        session
+            .get_file_mut(&other_path)
+            .unwrap()
+            .reviewed_hunks
+            .insert("user-mark".to_string());
+
+        // by key: an agent's mark goes, a reviewer's stays, a stranger is not marked
+        assert_eq!(
+            session.unmark_agent_hunk(&path, &keys[1]),
+            AgentUnmark::Removed
+        );
+        assert_eq!(
+            session.unmark_agent_hunk(&other_path, "user-mark"),
+            AgentUnmark::UserMark
+        );
+        assert_eq!(
+            session.unmark_agent_hunk(&other_path, "nothing"),
+            AgentUnmark::NotMarked
+        );
+        assert!(!session.is_hunk_reviewed(&path, &keys[1]));
+        assert!(session.is_hunk_reviewed(&other_path, "user-mark"));
+
+        // by reason: an exact match only, across files
+        assert_eq!(session.unmark_agent_hunks(Some("Import")), 0);
+        assert_eq!(session.unmark_agent_hunks(Some("Imports")), 2);
+        assert!(session.agent_hunk_marks().is_empty());
+        assert!(!session.is_hunk_reviewed(&path, &keys[0]));
+        assert!(!session.is_hunk_reviewed(&other_path, &other_key));
+        assert!(session.is_hunk_reviewed(&other_path, "user-mark"));
+
+        // all
+        session.mark_hunks_by_agent(&path, keys.clone(), "Claude", "x");
+        assert_eq!(session.unmark_agent_hunks(None), 2);
+        assert!(session.is_hunk_reviewed(&other_path, "user-mark"));
+    }
+
+    #[test]
+    fn should_roundtrip_agent_marks_and_omit_the_field_when_empty() {
+        let (mut session, path, keys) = session_with_two_hunks();
+        let json = serde_json::to_string(&session).unwrap();
+        assert!(!json.contains("agent_hunk_marks"), "{json}");
+
+        session.mark_hunks_by_agent(&path, [keys[0].clone()], "Claude", "Imports");
+        let json = serde_json::to_string(&session).unwrap();
+        let loaded: ReviewSession = serde_json::from_str(&json).unwrap();
+
+        assert!(json.contains("agent_hunk_marks"));
+        assert_eq!(
+            loaded.agent_hunk_mark(&path, &keys[0]),
+            Some(&HunkMark {
+                by: "Claude".to_string(),
+                reason: "Imports".to_string()
+            })
+        );
+        assert!(loaded.is_hunk_reviewed(&path, &keys[0]));
+    }
+
+    #[test]
+    fn should_load_a_file_review_saved_before_agent_marks_existed() {
+        let json = r#"{
+            "path": "src/main.rs",
+            "reviewed": false,
+            "status": "modified",
+            "file_comments": [],
+            "line_comments": {},
+            "reviewed_hunks": ["hunk-content-v1:0000000000000001:0"],
+            "content_hash": 123
+        }"#;
+
+        let review: FileReview = serde_json::from_str(json).unwrap();
+
+        assert_eq!(review.reviewed_hunks.len(), 1);
+        assert!(review.agent_hunk_marks.is_empty());
+    }
+
+    #[test]
+    fn should_drop_a_stale_agent_entry_when_a_session_file_is_loaded() {
+        let json = r#"{
+            "path": "src/main.rs",
+            "reviewed": false,
+            "status": "modified",
+            "file_comments": [],
+            "line_comments": {},
+            "reviewed_hunks": ["kept"],
+            "agent_hunk_marks": {
+                "kept": {"by": "Claude", "reason": "Imports"},
+                "gone": {"by": "Claude", "reason": "Imports"}
+            },
+            "content_hash": 123
+        }"#;
+
+        let review: FileReview = serde_json::from_str(json).unwrap();
+
+        assert_eq!(
+            review.agent_hunk_marks.keys().collect::<Vec<_>>(),
+            vec!["kept"]
+        );
+    }
+
+    #[test]
+    fn should_prune_the_agent_mark_of_a_hunk_that_disappears() {
+        let (mut session, path, keys) = session_with_two_hunks();
+        session.mark_hunks_by_agent(&path, keys.clone(), "Claude", "Imports");
+
+        // the second hunk is gone from the new diff
+        let updated = test_diff_file(
+            "src/main.rs",
+            vec![test_hunk(10, "first"), test_hunk(30, "new")],
+        );
+        session.add_diff_file(&updated);
+
+        assert!(session.agent_hunk_mark(&path, &keys[0]).is_some());
+        assert!(session.agent_hunk_mark(&path, &keys[1]).is_none());
+        assert_eq!(session.agent_marked_hunk_count(), 1);
+    }
+
+    #[test]
+    fn should_clear_agent_marks_with_the_review_marks() {
+        let (mut session, path, keys) = session_with_two_hunks();
+        session.mark_hunks_by_agent(&path, [keys[0].clone()], "Claude", "Imports");
+
+        session.clear_comments(ClearScope::CommentsOnly);
+        assert_eq!(session.agent_marked_hunk_count(), 1);
+        session.clear_comments(ClearScope::CommentsAndReviewed);
+
+        assert_eq!(session.agent_marked_hunk_count(), 0);
+        assert!(!session.has_reviewed_state());
+    }
+
+    #[test]
+    fn should_count_a_session_holding_only_agent_marks_as_reviewed_state() {
+        let (mut session, path, keys) = session_with_two_hunks();
+        assert!(!session.has_reviewed_state());
+
+        session.mark_hunks_by_agent(&path, [keys[0].clone()], "Claude", "Imports");
+
+        assert!(session.has_reviewed_state());
+    }
+
+    #[test]
+    fn should_trim_and_validate_a_mark_reason() {
+        assert_eq!(
+            HunkMark::normalize_reason("  Imports \n").unwrap(),
+            "Imports"
+        );
+        assert!(HunkMark::normalize_reason("   ").is_err());
+        let longest = "é".repeat(HunkMark::MAX_REASON_CHARS);
+        assert_eq!(HunkMark::normalize_reason(&longest).unwrap(), longest);
+        let err =
+            HunkMark::normalize_reason(&"x".repeat(HunkMark::MAX_REASON_CHARS + 1)).unwrap_err();
+        assert!(err.contains("short label"), "{err}");
     }
 }

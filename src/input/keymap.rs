@@ -35,6 +35,7 @@ pub enum KeyContext {
     Targets,
     ThemePicker,
     FilePicker,
+    AgentMarks,
 }
 
 impl KeyContext {
@@ -56,6 +57,7 @@ impl KeyContext {
         KeyContext::Targets,
         KeyContext::ThemePicker,
         KeyContext::FilePicker,
+        KeyContext::AgentMarks,
     ];
 
     /// The name used in config tables (`[keys.file-tree]`).
@@ -78,6 +80,7 @@ impl KeyContext {
             KeyContext::Targets => "targets",
             KeyContext::ThemePicker => "theme-picker",
             KeyContext::FilePicker => "file-picker",
+            KeyContext::AgentMarks => "agent-marks",
         }
     }
 
@@ -166,6 +169,9 @@ pub const DEFAULT_BINDINGS: &[Binding] = &[
     B::new(K::Normal, "<*-[>", A::PrevUnreviewedHunk),
     B::new(K::Normal, "m", A::NextComment),
     B::new(K::Normal, "<*-M>", A::PrevComment),
+    // Like `m` / `M`, stopping only on comments not yet marked seen (`s`).
+    B::new(K::Normal, "u", A::NextNewComment),
+    B::new(K::Normal, "<*-U>", A::PrevNewComment),
     B::new(K::Normal, "<*-)>", A::CycleCommitNext),
     B::new(K::Normal, "<*-(>", A::CycleCommitPrev),
     B::new(K::Normal, "z<*-z>", A::CenterCursor),
@@ -189,6 +195,7 @@ pub const DEFAULT_BINDINGS: &[Binding] = &[
     B::new(K::Normal, "r", A::ToggleReviewed),
     B::new(K::Normal, "<*-R>", A::ToggleHunkReviewed),
     B::new(K::Normal, "s", A::ToggleSeen),
+    B::new(K::Normal, "x", A::ToggleDismiss),
     B::new(K::Normal, "c", A::AddLineComment),
     B::new(K::Normal, "<*-C>", A::AddFileComment),
     B::new(K::Normal, "i", A::EditComment),
@@ -263,6 +270,7 @@ pub const DEFAULT_BINDINGS: &[Binding] = &[
     B::new(K::Summary, "<CR>", A::SubmitInput),
     B::new(K::Summary, "a", A::SummaryToggleScope),
     B::new(K::Summary, "s", A::ToggleSeen),
+    B::new(K::Summary, "x", A::ToggleDismiss),
     B::new(K::Summary, "dd", A::DeleteComment),
     B::new(K::Summary, "<Esc>", A::ExitMode),
     B::new(K::Summary, "q", A::ExitMode),
@@ -375,6 +383,14 @@ pub const DEFAULT_BINDINGS: &[Binding] = &[
     B::new(K::FilePicker, "<CR>", A::SubmitInput),
     B::new(K::FilePicker, "/", A::FilePickerFilter),
     B::new(K::FilePicker, "<Esc>", A::ExitMode),
+    B::new(K::AgentMarks, "j", A::CursorDown(1)),
+    B::new(K::AgentMarks, "<Down>", A::CursorDown(1)),
+    B::new(K::AgentMarks, "k", A::CursorUp(1)),
+    B::new(K::AgentMarks, "<Up>", A::CursorUp(1)),
+    B::new(K::AgentMarks, "<CR>", A::SubmitInput),
+    B::new(K::AgentMarks, "x", A::UnmarkAgentMarks),
+    B::new(K::AgentMarks, "<Esc>", A::ExitMode),
+    B::new(K::AgentMarks, "q", A::ExitMode),
 ];
 
 /// Outcome of feeding one key into [`Keymap::resolve`].
@@ -715,7 +731,11 @@ mod tests {
             run(&keymap, K::Diff, "<C-e>"),
             Resolution::Run(A::ScrollViewDown(1))
         );
-        assert_eq!(run(&keymap, K::Diff, "x"), Resolution::Unbound);
+        assert_eq!(run(&keymap, K::Diff, "&"), Resolution::Unbound);
+        assert_eq!(
+            run(&keymap, K::Diff, "x"),
+            Resolution::Run(A::ToggleDismiss)
+        );
     }
 
     #[test]
@@ -987,12 +1007,12 @@ mod tests {
         let (keymap, warnings) = Keymap::build(
             DEFAULT_LEADER_KEY,
             &[
-                Binding::new(K::Global, "gx", A::ToggleHelp),
+                Binding::new(K::Global, "g&", A::ToggleHelp),
                 Binding::new(K::Normal, "<C-c>", A::ToggleHelp),
             ],
         );
         assert_eq!(warnings.len(), 2, "{warnings:?}");
-        assert_eq!(run(&keymap, K::Diff, "gx"), Resolution::Unbound);
+        assert_eq!(run(&keymap, K::Diff, "g&"), Resolution::Unbound);
     }
 
     #[test]
@@ -1064,6 +1084,10 @@ mod tests {
         assert_eq!(
             run(&keymap, K::Summary, "s"),
             Resolution::Run(A::ToggleSeen)
+        );
+        assert_eq!(
+            run(&keymap, K::Summary, "x"),
+            Resolution::Run(A::ToggleDismiss)
         );
         assert_eq!(
             run(&keymap, K::Summary, "a"),

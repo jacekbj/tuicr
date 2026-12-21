@@ -245,8 +245,9 @@ fn full_row_text(app: &App, idx: usize, annotation: &AnnotatedLine) -> String {
 
         AnnotatedLine::FileHeader { file_idx } => match app.diff_files.get(*file_idx) {
             Some(file) => format!(
-                "{indicator_spaced}{}{}",
+                "{indicator_spaced}{}{}{}",
                 diff_view::file_header_prefix_text(app, *file_idx, file),
+                diff_view::file_agent_hint(app, *file_idx),
                 diff_view::HEADER_RULE
             ),
             None => indicator_spaced.to_string(),
@@ -266,7 +267,8 @@ fn full_row_text(app: &App, idx: usize, annotation: &AnnotatedLine) -> String {
                     .0
                 })
                 .unwrap_or_default();
-            format!("{indicator_spaced}{text}")
+            let label = diff_view::hunk_agent_label(app, *file_idx, *hunk_idx).unwrap_or_default();
+            format!("{indicator_spaced}{text}{label}")
         }
 
         AnnotatedLine::Expander { gap_id, direction } => {

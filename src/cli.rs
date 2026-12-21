@@ -336,6 +336,12 @@ pub enum ReviewCommand {
         /// `owner/repo`). PR slugs and JSON paths resolve without it.
         #[arg(long, value_name = "PATH|OWNER/REPO", default_value = ".")]
         repo: PathBuf,
+
+        /// Delete the comment even when the reviewer dismissed its thread.
+        /// A dismissed comment is the record that stops a later review from
+        /// raising the same finding again.
+        #[arg(long)]
+        force: bool,
     },
 
     /// Clear all comments in a persisted session, keeping review marks.
@@ -385,6 +391,84 @@ pub enum ReviewCommand {
         /// Print the threads waiting now and exit instead of watching.
         #[arg(long)]
         once: bool,
+    },
+
+    /// List the hunks of a PR session's diff, with their review state.
+    Hunks {
+        /// PR session slug from `tuicr review list`, or path to a session
+        /// JSON file. Only PR sessions are supported.
+        #[arg(long, value_name = "SESSION")]
+        session: String,
+
+        /// Checkout path, as for `review open`: used to detect the forge and
+        /// apply `.tuicrignore`. Takes a path only.
+        #[arg(long, value_name = "PATH", default_value = ".")]
+        repo: PathBuf,
+
+        /// Keep only hunks of files whose path starts with this prefix.
+        #[arg(long, value_name = "PREFIX")]
+        path: Option<String>,
+
+        /// Keep only hunks nobody marked reviewed.
+        #[arg(long)]
+        unreviewed: bool,
+    },
+
+    /// Mark hunks reviewed on the reviewer's behalf, with a short reason.
+    Mark {
+        /// Session slug from `tuicr review list` (local or PR), or path to a
+        /// session JSON file.
+        #[arg(long, value_name = "SESSION")]
+        session: String,
+
+        /// Short label shown on the hunk, e.g. "Imports" (at most 120
+        /// characters). Not an explanation.
+        #[arg(long, value_name = "TEXT", value_parser = non_empty_mark_reason)]
+        reason: String,
+
+        /// Name stamped on the marks. Falls back to `"agent"`.
+        #[arg(long, value_name = "NAME")]
+        username: Option<String>,
+
+        /// Repo selector used to resolve a local session slug (path or
+        /// `owner/repo`). PR slugs and JSON paths resolve without it.
+        #[arg(long, value_name = "PATH|OWNER/REPO", default_value = ".")]
+        repo: PathBuf,
+
+        /// Hunk ids from `tuicr review hunks` (`<path>@<hunk key>`).
+        #[arg(value_name = "ID", required = true, num_args = 1..)]
+        ids: Vec<String>,
+    },
+
+    /// Remove an agent's reviewed marks. The reviewer's own marks stay.
+    #[command(group(
+        clap::ArgGroup::new("selector")
+            .required(true)
+            .multiple(false)
+            .args(["ids", "reason", "all"])
+    ))]
+    Unmark {
+        /// Session slug from `tuicr review list` (local or PR), or path to a
+        /// session JSON file.
+        #[arg(long, value_name = "SESSION")]
+        session: String,
+
+        /// Repo selector used to resolve a local session slug (path or
+        /// `owner/repo`). PR slugs and JSON paths resolve without it.
+        #[arg(long, value_name = "PATH|OWNER/REPO", default_value = ".")]
+        repo: PathBuf,
+
+        /// Remove the agent marks whose reason is exactly this.
+        #[arg(long, value_name = "TEXT", value_parser = non_empty_unmark_reason)]
+        reason: Option<String>,
+
+        /// Remove every agent mark in the session.
+        #[arg(long)]
+        all: bool,
+
+        /// Hunk ids from `tuicr review hunks` (`<path>@<hunk key>`).
+        #[arg(value_name = "ID", num_args = 1..)]
+        ids: Vec<String>,
     },
 
     /// Clear all comments and review marks in a persisted session.
@@ -646,6 +730,17 @@ fn non_empty_comment_type(s: &str) -> Result<String, String> {
         Err("a comment type is required".to_string())
     } else {
         Ok(s.to_string())
+    }
+}
+
+fn non_empty_mark_reason(s: &str) -> Result<String, String> {
+    crate::model::HunkMark::normalize_reason(s)
+}
+
+fn non_empty_unmark_reason(s: &str) -> Result<String, String> {
+    match s.trim() {
+        "" => Err("--reason cannot be empty".to_string()),
+        reason => Ok(reason.to_string()),
     }
 }
 
@@ -1588,6 +1683,151 @@ mod tests {
         ])
         .expect_err("parse should fail");
         assert_eq!(err.kind(), ErrorKind::MissingRequiredArgument);
+    }
+
+    #[test]
+    fn should_parse_review_hunks_command() {
+        let parsed = parse_for_test(&[
+            "tuicr",
+            "review",
+            "hunks",
+            "--session",
+            "gh:octo/demo/pr/7",
+            "--path",
+            "src/",
+            "--unreviewed",
+        ])
+        .expect("parse should succeed");
+        assert_eq!(
+            parsed.review_command,
+            Some(ReviewCommand::Hunks {
+                session: "gh:octo/demo/pr/7".to_string(),
+                repo: PathBuf::from("."),
+                path: Some("src/".to_string()),
+                unreviewed: true,
+            })
+        );
+    }
+
+    #[test]
+    fn should_parse_review_mark_command() {
+        let parsed = parse_for_test(&[
+            "tuicr",
+            "review",
+            "mark",
+            "--session",
+            "s.json",
+            "--reason",
+            "  Imports ",
+            "--username",
+            "Claude",
+            "src/a.rs@k1",
+            "src/@b/c.rs@k2",
+        ])
+        .expect("parse should succeed");
+        assert_eq!(
+            parsed.review_command,
+            Some(ReviewCommand::Mark {
+                session: "s.json".to_string(),
+                reason: "Imports".to_string(),
+                username: Some("Claude".to_string()),
+                repo: PathBuf::from("."),
+                ids: vec!["src/a.rs@k1".to_string(), "src/@b/c.rs@k2".to_string()],
+            })
+        );
+    }
+
+    #[test]
+    fn should_reject_review_mark_without_a_usable_reason_or_ids() {
+        let long = "x".repeat(121);
+        for argv in [
+            vec!["tuicr", "review", "mark", "--session", "s", "a@k"],
+            vec![
+                "tuicr",
+                "review",
+                "mark",
+                "--session",
+                "s",
+                "--reason",
+                " ",
+                "a@k",
+            ],
+            vec![
+                "tuicr",
+                "review",
+                "mark",
+                "--session",
+                "s",
+                "--reason",
+                &long,
+                "a@k",
+            ],
+        ] {
+            let err = parse_for_test(&argv).expect_err("parse should fail");
+            assert!(
+                matches!(
+                    err.kind(),
+                    ErrorKind::MissingRequiredArgument | ErrorKind::ValueValidation
+                ),
+                "{argv:?}"
+            );
+        }
+        let err = parse_for_test(&[
+            "tuicr",
+            "review",
+            "mark",
+            "--session",
+            "s",
+            "--reason",
+            &long,
+            "a@k",
+        ])
+        .expect_err("a long reason is rejected");
+        assert!(err.to_string().contains("short label"), "{err}");
+        let err = parse_for_test(&["tuicr", "review", "mark", "--session", "s", "--reason", "r"])
+            .expect_err("ids are required");
+        assert_eq!(err.kind(), ErrorKind::MissingRequiredArgument);
+    }
+
+    #[test]
+    fn should_parse_exactly_one_review_unmark_selector() {
+        let base = ["tuicr", "review", "unmark", "--session", "s"];
+        let parse = |extra: &[&str]| {
+            let mut argv = base.to_vec();
+            argv.extend_from_slice(extra);
+            parse_for_test(&argv).map(|parsed| parsed.review_command)
+        };
+
+        assert!(matches!(
+            parse(&["--all"]),
+            Ok(Some(ReviewCommand::Unmark { all: true, .. }))
+        ));
+        assert!(matches!(
+            parse(&["--reason", "Imports"]),
+            Ok(Some(ReviewCommand::Unmark {
+                reason: Some(_),
+                ..
+            }))
+        ));
+        assert!(matches!(
+            parse(&["a@k", "b@k"]),
+            Ok(Some(ReviewCommand::Unmark { ids, .. })) if ids.len() == 2
+        ));
+        for extra in [
+            &[][..],
+            &["--all", "--reason", "Imports"],
+            &["--all", "a@k"],
+            &["--reason", "Imports", "a@k"],
+        ] {
+            let err = parse(extra).expect_err("exactly one selector");
+            assert!(
+                matches!(
+                    err.kind(),
+                    ErrorKind::ArgumentConflict | ErrorKind::MissingRequiredArgument
+                ),
+                "{extra:?}: {err}"
+            );
+        }
     }
 
     #[test]

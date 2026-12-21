@@ -914,10 +914,14 @@ impl App {
     /// allocation. `set == None` means "no selector", so every comment
     /// is visible. This is the shared predicate all filtering sites
     /// should converge on so height math and rendering never drift.
+    /// A dismissed comment is never visible.
     pub fn comment_visible_with(
         comment: &crate::model::Comment,
         commit_set: Option<&std::collections::HashSet<String>>,
     ) -> bool {
+        if comment.dismissed {
+            return false;
+        }
         match (&comment.commit_id, commit_set) {
             (None, _) => true,
             (Some(_), None) => true,

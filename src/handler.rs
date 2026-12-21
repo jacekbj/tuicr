@@ -181,7 +181,10 @@ fn dispatch_key_action(app: &mut App, action: Action) -> bool {
     // read, so the summary is drawn first, as when it opens. Marking an entry
     // seen can drop it from the New scope, so it does the same.
     let toggles_summary_scope = previous_mode == InputMode::Summary
-        && matches!(action, Action::SummaryToggleScope | Action::ToggleSeen);
+        && matches!(
+            action,
+            Action::SummaryToggleScope | Action::ToggleSeen | Action::ToggleDismiss
+        );
     dispatch_action(app, Invocation::new(action, count));
     // Summary identities are populated by rendering before queued input.
     (previous_mode != InputMode::Summary && app.input_mode == InputMode::Summary)
@@ -318,6 +321,7 @@ fn dispatch_once_inner(app: &mut App, invocation: Invocation) {
         InputMode::SubmitActionPicker => handle_submit_action_picker_action(app, action),
         InputMode::ThemePicker => handle_theme_picker_action(app, action),
         InputMode::FilePicker => handle_file_picker_action(app, action),
+        InputMode::AgentMarks => handle_agent_marks_action(app, action),
         InputMode::Normal => handle_normal_action(app, action),
     }
 }
@@ -367,6 +371,7 @@ fn handle_mode_independent_action(app: &mut App, invocation: &Invocation) -> boo
         Action::Summary => app.enter_summary_mode(),
         Action::ThemePicker => app.enter_theme_picker_mode(),
         Action::FilePicker => app.enter_file_picker_mode(),
+        Action::AgentMarks => app.enter_agent_marks_mode(),
         Action::Version => app.set_message(format!("tuicr v{}", env!("CARGO_PKG_VERSION"))),
         Action::CheckUpdate => check_for_updates(app),
         Action::Redraw => app.request_full_redraw(),
@@ -548,6 +553,9 @@ fn handle_mouse_event_inner(app: &mut App, event: MouseEvent) {
                 }
                 InputMode::FilePicker => {
                     app.move_file_picker_selection(if scroll_up { -1 } else { 1 });
+                }
+                InputMode::AgentMarks => {
+                    app.move_agent_marks_selection(if scroll_up { -1 } else { 1 });
                 }
                 InputMode::CommitSelect | InputMode::Normal if over_commit_list => {
                     wheel_commit_list(app, scroll_up);
@@ -1201,6 +1209,7 @@ pub fn handle_summary_action(app: &mut App, action: Action) {
         }
         Action::SummaryToggleScope => app.toggle_summary_scope(),
         Action::ToggleSeen => app.toggle_seen_of_selected_summary_entry(),
+        Action::ToggleDismiss => app.toggle_dismiss_of_selected_summary_entry(),
         Action::ExitMode => app.exit_summary_mode(),
         Action::Quit => app.should_quit = true,
         _ => {}
@@ -2084,6 +2093,18 @@ pub fn handle_file_picker_action(app: &mut App, action: Action) {
     }
 }
 
+/// Handle actions in `InputMode::AgentMarks` (the `:marks` popup).
+pub fn handle_agent_marks_action(app: &mut App, action: Action) {
+    match action {
+        Action::CursorDown(n) => app.move_agent_marks_selection(n as isize),
+        Action::CursorUp(n) => app.move_agent_marks_selection(-(n as isize)),
+        Action::SubmitInput => app.confirm_agent_marks(),
+        Action::UnmarkAgentMarks => app.unmark_selected_agent_marks(),
+        Action::ExitMode => app.exit_agent_marks_mode(),
+        _ => {}
+    }
+}
+
 /// Handle actions in `InputMode::ThemePicker`. Mirrors
 /// `handle_file_list_action`'s prompt-editing gate: while the `/` filter
 /// draft is open, input goes to `handle_theme_picker_filter_action` instead
@@ -2146,6 +2167,7 @@ pub fn handle_comment_navigator_action(app: &mut App, action: Action) {
             app.jump_to_selected_comment();
         }
         Action::ToggleSeen => app.toggle_seen_of_selected_navigator_item(),
+        Action::ToggleDismiss => app.toggle_dismiss_of_selected_navigator_item(),
         _ => handle_shared_normal_action(app, action),
     }
 }
@@ -2289,9 +2311,12 @@ fn handle_shared_normal_action(app: &mut App, action: Action) {
         Action::PrevUnreviewedHunk => app.prev_unreviewed_hunk(),
         Action::NextComment => app.next_comment(),
         Action::PrevComment => app.prev_comment(),
+        Action::NextNewComment => app.next_new_comment(),
+        Action::PrevNewComment => app.prev_new_comment(),
         Action::ToggleReviewed => app.toggle_reviewed(),
         Action::ToggleHunkReviewed => app.toggle_hunk_reviewed(),
         Action::ToggleSeen => app.toggle_seen_at_cursor(),
+        Action::ToggleDismiss => app.toggle_dismiss_at_cursor(),
         Action::ToggleCommentFold => app.toggle_comment_fold_at_cursor(),
         Action::UnfoldComment => app.set_comment_fold_at_cursor(true),
         Action::FoldComment => app.set_comment_fold_at_cursor(false),

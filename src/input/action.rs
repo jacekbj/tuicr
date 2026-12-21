@@ -37,6 +37,8 @@ pub enum Action {
     PrevUnreviewedHunk,
     NextComment,
     PrevComment,
+    NextNewComment,
+    PrevNewComment,
     ScrollLeft(usize),
     ScrollRight(usize),
     ScrollViewDown(usize),
@@ -54,6 +56,7 @@ pub enum Action {
     ToggleHunkReviewed,
     /// Mark the remote comment at the cursor seen, or new again (`s`).
     ToggleSeen,
+    ToggleDismiss,
     /// Mark every remote comment seen (`:seen all`).
     MarkAllSeen,
     AddLineComment,
@@ -104,6 +107,10 @@ pub enum Action {
     ThemePicker,
     /// Open the file picker popup (`<leader>p`).
     FilePicker,
+    /// Open the popup of hunks agents marked reviewed (`:marks`).
+    AgentMarks,
+    /// `x` in the `:marks` popup: unmark the batch or hunk selected.
+    UnmarkAgentMarks,
     Version,
     CheckUpdate,
     /// Transitional hint for the removed `q`-quits binding: shows a message
@@ -416,6 +423,18 @@ pub const ACTIONS: &[ActionSpec] = &[
     spec(A::PrevUnreviewedHunk, "prev-unreviewed-hunk", Repeat, "Previous hunk not yet reviewed"),
     spec(A::NextComment, "next-comment", Ignore, "Next comment"),
     spec(A::PrevComment, "prev-comment", Ignore, "Previous comment"),
+    spec(
+        A::NextNewComment,
+        "next-new-comment",
+        Ignore,
+        "Next comment not marked seen",
+    ),
+    spec(
+        A::PrevNewComment,
+        "prev-new-comment",
+        Ignore,
+        "Previous comment not marked seen",
+    ),
     spec(A::CycleCommitNext, "next-commit", Ignore, "Show next commit"),
     spec(A::CycleCommitPrev, "prev-commit", Ignore, "Show previous commit"),
     spec(A::CenterCursor, "center-cursor", Ignore, "Center the cursor line"),
@@ -455,6 +474,7 @@ pub const ACTIONS: &[ActionSpec] = &[
     spec(A::ToggleReviewed, "toggle-reviewed", Ignore, "Toggle file reviewed"),
     spec(A::ToggleHunkReviewed, "toggle-hunk-reviewed", Ignore, "Toggle hunk reviewed"),
     spec(A::ToggleSeen, "toggle-seen", Ignore, "Mark the remote comment at cursor seen, or new again (PR mode)").cmd(&["seen"]),
+    spec(A::ToggleDismiss, "toggle-dismiss", Ignore, "Dismiss the agent thread at cursor, or restore it").cmd(&["dismiss"]),
     spec(A::MarkAllSeen, "seen-all", Ignore, "Mark every remote comment seen (PR mode)").cmd(&["seen all"]),
     spec(A::AddLineComment, "comment-line", Ignore, "Comment on the cursor line"),
     spec(A::AddFileComment, "comment-file", Ignore, "Comment on the file"),
@@ -542,6 +562,8 @@ pub const ACTIONS: &[ActionSpec] = &[
     spec(A::SubmitResolverAdvance, "submit-advance", Ignore, "Continue to submit confirmation"),
     spec(A::SubmitReloadPr, "reload-pr", Ignore, "Reload the pull request"),
     spec(A::FilePicker, "file-picker", Ignore, "Jump to a file by path"),
+    spec(A::AgentMarks, "agent-marks", Ignore, "List the hunks agents marked reviewed, in batches").cmd(&["marks"]),
+    spec(A::UnmarkAgentMarks, "unmark-agent-marks", Ignore, "Unmark the selected batch or hunk of agent marks"),
     // Dialogs
     spec(A::ConfirmYes, "yes", Ignore, "Confirm"),
     spec(A::ConfirmNo, "no", Ignore, "Decline"),

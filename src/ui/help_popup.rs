@@ -228,6 +228,13 @@ pub(crate) fn help_lines(
         ]),
         Line::from(vec![
             Span::styled(
+                "  u/U       ",
+                Style::default().add_modifier(Modifier::BOLD),
+            ),
+            Span::raw("Jump to next/previous comment not marked seen"),
+        ]),
+        Line::from(vec![
+            Span::styled(
                 "  /         ",
                 Style::default().add_modifier(Modifier::BOLD),
             ),
@@ -637,14 +644,23 @@ pub(crate) fn help_lines(
                 "  R         ",
                 Style::default().add_modifier(Modifier::BOLD),
             ),
-            Span::raw("Toggle hunk reviewed"),
+            Span::raw("Toggle hunk reviewed (on an agent-marked hunk: unmark it)"),
         ]),
         Line::from(vec![
             Span::styled(
                 "  s         ",
                 Style::default().add_modifier(Modifier::BOLD),
             ),
-            Span::raw("Mark the remote comment at cursor seen, or new again (PR mode)"),
+            Span::raw("Mark the remote or agent comment at cursor seen, or new again"),
+        ]),
+        Line::from(vec![
+            Span::styled(
+                "  x         ",
+                Style::default().add_modifier(Modifier::BOLD),
+            ),
+            Span::raw(
+                "Dismiss the agent thread at cursor, or restore it (:summary all lists them)",
+            ),
         ]),
         Line::from(vec![
             Span::styled(
@@ -957,7 +973,18 @@ pub(crate) fn help_lines(
                 "  :summary  ",
                 Style::default().add_modifier(Modifier::BOLD),
             ),
-            Span::raw("Pending comments; a all/new, s seen, j/k select, dd delete, Enter jumps"),
+            Span::raw(
+                "Pending comments; a all/new, s seen, x dismiss, j/k select, dd delete, Enter jumps",
+            ),
+        ]),
+        Line::from(vec![
+            Span::styled(
+                "  :marks    ",
+                Style::default().add_modifier(Modifier::BOLD),
+            ),
+            Span::raw(
+                "Hunks agents marked reviewed, in batches; Enter jumps, x unmarks, j/k select",
+            ),
         ]),
         Line::from(vec![
             Span::styled(
@@ -1059,7 +1086,7 @@ pub(crate) fn help_lines(
         ]),
         Line::from(vec![
             Span::styled("  :seen all", Style::default().add_modifier(Modifier::BOLD)),
-            Span::raw("  Mark every remote comment seen (PR mode)"),
+            Span::raw("  Mark every remote and agent comment seen"),
         ]),
         Line::from(vec![
             Span::styled(

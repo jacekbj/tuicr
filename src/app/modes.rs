@@ -218,6 +218,7 @@ impl App {
             InputMode::CommitSelect => KeyContext::Targets,
             InputMode::ThemePicker => KeyContext::ThemePicker,
             InputMode::FilePicker => KeyContext::FilePicker,
+            InputMode::AgentMarks => KeyContext::AgentMarks,
         })
     }
 
@@ -232,14 +233,14 @@ impl App {
         self.summary_state.selection_needs_scroll = true;
     }
 
-    /// Cycle the summary through pending drafts, every comment and, in PR
-    /// mode, the remote comments not yet seen. The selection starts over at
-    /// the first entry of the new list.
+    /// Cycle the summary through pending drafts, every comment, and the
+    /// comments not yet seen. The selection starts over at the first entry
+    /// of the new list.
     pub fn toggle_summary_scope(&mut self) {
         self.summary_state.scope = match self.summary_state.scope {
             SummaryScope::Pending => SummaryScope::All,
-            SummaryScope::All if self.is_pr_mode() => SummaryScope::New,
-            SummaryScope::All | SummaryScope::New => SummaryScope::Pending,
+            SummaryScope::All => SummaryScope::New,
+            SummaryScope::New => SummaryScope::Pending,
         };
         self.summary_state.selected_comment = 0;
         self.summary_state.scroll_offset = 0;

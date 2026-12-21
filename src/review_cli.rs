@@ -14,10 +14,13 @@ use crate::forge::pr_open::OpenedPullRequest;
 use crate::forge::remote_comments::PrCommentsVisibility;
 use crate::forge::traits::{PrSessionKey, PullRequestTarget};
 use crate::model::comment::{self, CommentLifecycleState};
-use crate::model::{ClearScope, Comment, CommentType, LineRange, LineSide, ReviewSession};
+use crate::model::{
+    ClearScope, Comment, CommentType, DiffFile, LineRange, LineSide, ReviewSession,
+};
 use crate::persistence::{self, storage};
 use crate::review_store::{
-    AddCommentRequest, CommentTarget, ReviewStore, SessionRef, SessionSummary,
+    AddCommentRequest, CommentTarget, MarkHunksOutcome, ReviewStore, SessionRef, SessionSummary,
+    UnmarkSelector,
 };
 use crate::slug::Slug;
 
@@ -81,7 +84,8 @@ fn run_with_writer(command: ReviewCommand, out: &mut impl Write) -> Result<()> {
             session,
             comment_id,
             repo,
-        } => delete_comment(&session, &repo, &comment_id, out),
+            force,
+        } => delete_comment(&session, &repo, &comment_id, force, out),
         ReviewCommand::Clearc {
             session,
             repo,
@@ -112,6 +116,26 @@ fn run_with_writer(command: ReviewCommand, out: &mut impl Write) -> Result<()> {
         ReviewCommand::Clear { session, repo } => {
             clear_comments(&session, &repo, ClearScope::CommentsAndReviewed, out)
         }
+        ReviewCommand::Hunks {
+            session,
+            repo,
+            path,
+            unreviewed,
+        } => list_hunks(&session, &repo, path.as_deref(), unreviewed, out),
+        ReviewCommand::Mark {
+            session,
+            reason,
+            username,
+            repo,
+            ids,
+        } => mark_hunks(&session, &repo, &reason, username.as_deref(), &ids, out),
+        ReviewCommand::Unmark {
+            session,
+            repo,
+            reason,
+            all,
+            ids,
+        } => unmark_hunks(&session, &repo, reason, all, ids, out),
     }
 }
 
@@ -137,11 +161,12 @@ fn delete_comment(
     session: &str,
     repo: &Path,
     comment_id: &str,
+    force: bool,
     out: &mut impl Write,
 ) -> Result<()> {
     let store = ReviewStore::new();
     let session_ref = resolve_session_ref(&store, repo, session)?;
-    if !store.delete_comment(&session_ref, comment_id)? {
+    if !store.delete_comment(&session_ref, comment_id, force)? {
         return Err(TuicrError::InvalidInput(format!(
             "no comment with id '{comment_id}' in session '{session}'"
         )));
@@ -155,43 +180,8 @@ fn delete_comment(
 /// `tuicr review open`: resolve and fetch the PR the way `tuicr pr` run in
 /// `repo` does, then make sure its session exists at the PR's current head.
 fn open_pr_session(target: &str, repo: &Path, out: &mut impl Write) -> Result<()> {
-    use crate::forge::canonical::pr_target_repository;
-    use crate::forge::github::gh::SystemGhRunner;
-
-    if !repo.is_dir() {
-        return Err(TuicrError::InvalidInput(format!(
-            "--repo {} is not a directory; `review open` takes a checkout path",
-            repo.display()
-        )));
-    }
-    let repo = std::path::absolute(repo)?;
     let parsed = parse_open_target(target)?;
-    let origin = crate::forge::detect_forge_repository(&repo);
-    let target_repo = pr_target_repository(
-        parsed.repository.as_ref(),
-        None,
-        origin.as_ref(),
-        &SystemGhRunner,
-    )
-    .ok_or_else(|| {
-        TuicrError::Forge(format!(
-            "cannot tell which repository PR '{target}' is on: {} has no forge remote. \
-             Pass --repo <checkout>, or use owner/repo#N or a PR URL.",
-            repo.display()
-        ))
-    })?;
-    // As in `tuicr pr`: the checkout filters the diff through its
-    // `.tuicrignore` only when it is a checkout of the PR's repository.
-    let local_checkout = crate::forge::local_checkout_for_repo(&repo, &target_repo);
-    // Checks and conversation comments feed only the TUI's PR panel, never
-    // the session, so they are not fetched.
-    let backend =
-        crate::app::create_forge_backend(&target_repo, local_checkout.clone(), false, false);
-    let opened = crate::forge::pr_open::open_pull_request(
-        backend.as_ref(),
-        parsed,
-        local_checkout.as_deref(),
-    )?;
+    let opened = fetch_pr_for_checkout(parsed, target, repo, "review open")?;
     let config = config::load_config()
         .ok()
         .and_then(|outcome| outcome.config);
@@ -204,6 +194,50 @@ fn open_pr_session(target: &str, repo: &Path, out: &mut impl Write) -> Result<()
     serde_json::to_writer_pretty(&mut *out, &OpenOutput::from(ensured))?;
     writeln!(out)?;
     Ok(())
+}
+
+/// Resolve and fetch a PR the way `tuicr pr` run in the checkout `repo`
+/// does: the same repository resolution, forge backend and `.tuicrignore`
+/// filtering, so its hunks are the ones the TUI shows. `label` names the
+/// target in errors; `command` names the calling subcommand.
+fn fetch_pr_for_checkout(
+    parsed: PullRequestTarget,
+    label: &str,
+    repo: &Path,
+    command: &str,
+) -> Result<OpenedPullRequest> {
+    use crate::forge::canonical::pr_target_repository;
+    use crate::forge::github::gh::SystemGhRunner;
+
+    if !repo.is_dir() {
+        return Err(TuicrError::InvalidInput(format!(
+            "--repo {} is not a directory; `{command}` takes a checkout path",
+            repo.display()
+        )));
+    }
+    let repo = std::path::absolute(repo)?;
+    let origin = crate::forge::detect_forge_repository(&repo);
+    let target_repo = pr_target_repository(
+        parsed.repository.as_ref(),
+        None,
+        origin.as_ref(),
+        &SystemGhRunner,
+    )
+    .ok_or_else(|| {
+        TuicrError::Forge(format!(
+            "cannot tell which repository PR '{label}' is on: {} has no forge remote. \
+             Pass --repo <checkout>, or use owner/repo#N or a PR URL.",
+            repo.display()
+        ))
+    })?;
+    // As in `tuicr pr`: the checkout filters the diff through its
+    // `.tuicrignore` only when it is a checkout of the PR's repository.
+    let local_checkout = crate::forge::local_checkout_for_repo(&repo, &target_repo);
+    // Checks and conversation comments feed only the TUI's PR panel, never
+    // the session, so they are not fetched.
+    let backend =
+        crate::app::create_forge_backend(&target_repo, local_checkout.clone(), false, false);
+    crate::forge::pr_open::open_pull_request(backend.as_ref(), parsed, local_checkout.as_deref())
 }
 
 /// A PR slug (`gh:owner/repo/pr/N`, as `review list` prints it), or any
@@ -826,6 +860,7 @@ fn waiting_thread_outputs(
                     created_at: d.created_at.clone(),
                     content: d.content.clone(),
                     reply_to: d.reply_to.clone(),
+                    dismissed: d.dismissed,
                 })
                 .collect();
             let first = comments.first()?;
@@ -885,6 +920,306 @@ fn watch_threads(
         }
         std::thread::sleep(interval);
     }
+}
+
+/// `tuicr review mark`: mark hunks reviewed on the reviewer's behalf.
+fn mark_hunks(
+    session: &str,
+    repo: &Path,
+    reason: &str,
+    username: Option<&str>,
+    ids: &[String],
+    out: &mut impl Write,
+) -> Result<()> {
+    let store = ReviewStore::new();
+    let session_ref = resolve_session_ref(&store, repo, session)?;
+    let by = username
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .unwrap_or(DEFAULT_MARK_AGENT);
+    let outcome = store.mark_hunks(&session_ref, ids, by, reason)?;
+    serde_json::to_writer_pretty(&mut *out, &MarkOutput::from(outcome))?;
+    writeln!(out)?;
+    Ok(())
+}
+
+/// `tuicr review unmark`: remove an agent's marks, never the reviewer's.
+fn unmark_hunks(
+    session: &str,
+    repo: &Path,
+    reason: Option<String>,
+    all: bool,
+    ids: Vec<String>,
+    out: &mut impl Write,
+) -> Result<()> {
+    let selector = match (ids.is_empty(), reason, all) {
+        (false, None, false) => UnmarkSelector::Ids(ids),
+        (true, Some(reason), false) => UnmarkSelector::Reason(reason.trim().to_string()),
+        (true, None, true) => UnmarkSelector::All,
+        _ => {
+            return Err(TuicrError::InvalidInput(
+                "review unmark takes exactly one of hunk ids, --reason or --all".to_string(),
+            ));
+        }
+    };
+    let store = ReviewStore::new();
+    let session_ref = resolve_session_ref(&store, repo, session)?;
+    let outcome = store.unmark_hunks(&session_ref, &selector)?;
+    // Removing the last mark can leave a throwaway session empty.
+    storage::delete_session_if_empty_and_inactive(session_ref.path())?;
+    serde_json::to_writer_pretty(
+        &mut *out,
+        &serde_json::json!({
+            "unmarked": outcome.unmarked,
+            "left_user_marks": outcome.left_user_marks,
+            "not_marked": outcome.not_marked,
+        }),
+    )?;
+    writeln!(out)?;
+    Ok(())
+}
+
+/// Name stamped on agent marks when `--username` is not given.
+const DEFAULT_MARK_AGENT: &str = "agent";
+
+#[derive(Debug, Serialize)]
+struct MarkOutput {
+    marked: usize,
+    already_reviewed: usize,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    unknown: Vec<String>,
+}
+
+impl From<MarkHunksOutcome> for MarkOutput {
+    fn from(outcome: MarkHunksOutcome) -> Self {
+        Self {
+            marked: outcome.marked,
+            already_reviewed: outcome.already_reviewed,
+            unknown: outcome.unknown,
+        }
+    }
+}
+
+/// `tuicr review hunks`: fetch the PR's diff and list its hunks with their
+/// review state.
+fn list_hunks(
+    session: &str,
+    repo: &Path,
+    path_prefix: Option<&str>,
+    unreviewed: bool,
+    out: &mut impl Write,
+) -> Result<()> {
+    let store = ReviewStore::new();
+    let session_ref = resolve_session_ref(&store, repo, session)?;
+    let persisted = store.get_review(&session_ref)?;
+    let key = persisted.pr_session_key.clone().ok_or_else(|| {
+        TuicrError::InvalidInput("review hunks supports PR sessions only".to_string())
+    })?;
+    let slug = Slug::from(&key).to_string();
+    let target = PullRequestTarget::with_repository(key.repository.clone(), key.number, &slug);
+    let opened = fetch_pr_for_checkout(target, &slug, repo, "review hunks")?;
+    let output = build_hunks_output(
+        session_ref.path(),
+        &persisted,
+        &opened.diff_files,
+        &opened.key.head_sha,
+        &HunkFilter {
+            path_prefix,
+            unreviewed,
+        },
+    )?;
+    serde_json::to_writer_pretty(&mut *out, &output)?;
+    writeln!(out)?;
+    Ok(())
+}
+
+/// Longest changed-line count whose hunk text is still printed.
+const HUNK_TEXT_MAX_CHANGED_LINES: usize = 40;
+
+#[derive(Debug, Clone, Copy, Default)]
+struct HunkFilter<'a> {
+    path_prefix: Option<&'a str>,
+    unreviewed: bool,
+}
+
+#[derive(Debug, Serialize)]
+struct HunksOutput {
+    /// Path of the session file.
+    session: String,
+    head_sha: String,
+    progress: HunksProgress,
+    hunks: Vec<HunkOutput>,
+}
+
+/// Counts over every hunk of the PR, before the filters.
+#[derive(Debug, Serialize)]
+struct HunksProgress {
+    hunks: usize,
+    reviewed: usize,
+    agent_marked: usize,
+}
+
+#[derive(Debug, Serialize)]
+struct HunkOutput {
+    /// `<path>@<hunk key>`: split on the last `@`.
+    id: String,
+    path: String,
+    /// 1-based index in the file.
+    hunk: usize,
+    old_start: u32,
+    old_lines: u32,
+    new_start: u32,
+    new_lines: u32,
+    added: usize,
+    removed: usize,
+    reviewed: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reviewed_by: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    agent: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reason: Option<String>,
+    /// Reviewed only through the file-level mark.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    file_reviewed: bool,
+    /// Non-dismissed local line comments on lines of this hunk.
+    comments: usize,
+    /// Hash of the hunk's changed lines, set when another hunk of the PR has
+    /// the same ones.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    group: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    text: Option<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    truncated: bool,
+}
+
+/// The hunks of `diff_files` with the review state `session` holds. Pure: the
+/// caller fetches the diff and checks it is the session's head.
+fn build_hunks_output(
+    session_path: &Path,
+    session: &ReviewSession,
+    diff_files: &[DiffFile],
+    head_sha: &str,
+    filter: &HunkFilter,
+) -> Result<HunksOutput> {
+    use crate::model::LineOrigin;
+
+    if let Some(key) = &session.pr_session_key
+        && key.head_sha != head_sha
+    {
+        return Err(TuicrError::InvalidInput(format!(
+            "the PR moved: the session is at {} but the PR is now at {}. \
+             Run `tuicr review open` again for the new head's session",
+            key.short_head(),
+            head_sha.get(..7).unwrap_or(head_sha)
+        )));
+    }
+
+    let mut hunks = Vec::new();
+    let mut group_counts: std::collections::HashMap<String, usize> = Default::default();
+    for file in diff_files {
+        let path = file.display_path();
+        let path_text = path.to_string_lossy().to_string();
+        let review = session.files.get(path);
+        let file_reviewed = review.is_some_and(|review| review.is_scope_reviewed());
+        let keys = file.hunk_review_keys();
+        for (index, (hunk, key)) in file.hunks.iter().zip(&keys).enumerate() {
+            let (mut added, mut removed) = (0, 0);
+            let mut changed = String::new();
+            let mut text = String::with_capacity(hunk.header.len() + 1);
+            text.push_str(&hunk.header);
+            text.push('\n');
+            for line in &hunk.lines {
+                let sign = match line.origin {
+                    LineOrigin::Addition => {
+                        added += 1;
+                        '+'
+                    }
+                    LineOrigin::Deletion => {
+                        removed += 1;
+                        '-'
+                    }
+                    LineOrigin::Context => ' ',
+                };
+                let content = line.raw_content.as_deref().unwrap_or(&line.content);
+                text.push(sign);
+                text.push_str(content);
+                text.push('\n');
+                if sign != ' ' {
+                    changed.push(sign);
+                    changed.push_str(content.trim());
+                    changed.push('\n');
+                }
+            }
+            let group = (added + removed > 0)
+                .then(|| format!("{:012x}", crate::hash::fnv1a_64(changed.as_bytes()) >> 16));
+            if let Some(group) = &group {
+                *group_counts.entry(group.clone()).or_insert(0) += 1;
+            }
+
+            let key_reviewed = review.is_some_and(|review| review.reviewed_hunks.contains(key));
+            let mark = review.and_then(|review| review.agent_mark(key));
+            let reviewed = key_reviewed || file_reviewed;
+            let reviewed_by = match (mark, reviewed) {
+                (Some(_), _) => Some("agent"),
+                (None, true) => Some("user"),
+                (None, false) => None,
+            };
+            let too_long = added + removed > HUNK_TEXT_MAX_CHANGED_LINES;
+            hunks.push((
+                HunkOutput {
+                    id: format!("{path_text}@{key}"),
+                    path: path_text.clone(),
+                    hunk: index + 1,
+                    old_start: hunk.old_start,
+                    old_lines: hunk.old_count,
+                    new_start: hunk.new_start,
+                    new_lines: hunk.new_count,
+                    added,
+                    removed,
+                    reviewed,
+                    reviewed_by,
+                    agent: mark.map(|mark| mark.by.clone()),
+                    reason: mark.map(|mark| mark.reason.clone()),
+                    file_reviewed: file_reviewed && !key_reviewed,
+                    comments: review.map_or(0, |review| review.hunk_live_comment_count(hunk)),
+                    group: None,
+                    text: (!too_long).then_some(text),
+                    truncated: too_long,
+                },
+                group,
+            ));
+        }
+    }
+
+    let progress = HunksProgress {
+        hunks: hunks.len(),
+        reviewed: hunks.iter().filter(|(hunk, _)| hunk.reviewed).count(),
+        agent_marked: hunks
+            .iter()
+            .filter(|(hunk, _)| hunk.reviewed_by == Some("agent"))
+            .count(),
+    };
+    let hunks = hunks
+        .into_iter()
+        .map(|(mut hunk, group)| {
+            hunk.group = group.filter(|group| group_counts.get(group).copied().unwrap_or(0) > 1);
+            hunk
+        })
+        .filter(|hunk| {
+            filter
+                .path_prefix
+                .is_none_or(|prefix| hunk.path.starts_with(prefix))
+                && !(filter.unreviewed && hunk.reviewed)
+        })
+        .collect();
+    Ok(HunksOutput {
+        session: session_path.display().to_string(),
+        head_sha: head_sha.to_string(),
+        progress,
+        hunks,
+    })
 }
 
 fn line_location(path: &str, start_line: u32, end_line: u32, side: Option<LineSide>) -> String {
@@ -1004,6 +1339,10 @@ struct CommentOutput {
     /// comment that starts a thread.
     #[serde(skip_serializing_if = "Option::is_none")]
     reply_to: Option<String>,
+    /// The reviewer dismissed this comment's thread: do not raise the same
+    /// finding again, and do not delete it. Absent otherwise.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    dismissed: bool,
 }
 
 impl CommentOutput {
@@ -1055,6 +1394,7 @@ impl CommentOutput {
             created_at: comment.created_at.to_rfc3339(),
             content: comment.content.clone(),
             reply_to: comment.reply_to.clone(),
+            dismissed: comment.dismissed,
         }
     }
 }
@@ -1333,6 +1673,7 @@ mod tests {
                     session,
                     comment_id,
                     repo,
+                    force: false,
                 }
             }),
             ("clearc", |session, _, repo| ReviewCommand::Clearc {
@@ -1526,6 +1867,29 @@ mod tests {
     /// PR octo/demo#7 at `head`: `src/same.rs` is the same at every head,
     /// `src/changed.rs` gains the line `changed_to`.
     fn opened_pr(head: &str, changed_to: &str) -> OpenedPullRequest {
+        let patch = format!(
+            "diff --git a/src/same.rs b/src/same.rs\n\
+             index 1111111..2222222 100644\n\
+             --- a/src/same.rs\n\
+             +++ b/src/same.rs\n\
+             @@ -1,2 +1,2 @@\n \
+             fn same() {{\n\
+             -    old();\n\
+             +    new();\n\
+             diff --git a/src/changed.rs b/src/changed.rs\n\
+             index 3333333..4444444 100644\n\
+             --- a/src/changed.rs\n\
+             +++ b/src/changed.rs\n\
+             @@ -1,2 +1,2 @@\n \
+             fn changed() {{\n\
+             -    before();\n\
+             +    {changed_to}();\n"
+        );
+        opened_pr_with_patch(head, &patch)
+    }
+
+    /// PR octo/demo#7 at `head` with the diff `patch`.
+    fn opened_pr_with_patch(head: &str, patch: &str) -> OpenedPullRequest {
         use crate::forge::traits::{
             ForgeRepository, PullRequestDetails, PullRequestInfo, PullRequestReviewMetadata,
         };
@@ -1548,27 +1912,9 @@ mod tests {
             merged_at: None,
             diff_start_sha: None,
         };
-        let patch = format!(
-            "diff --git a/src/same.rs b/src/same.rs\n\
-             index 1111111..2222222 100644\n\
-             --- a/src/same.rs\n\
-             +++ b/src/same.rs\n\
-             @@ -1,2 +1,2 @@\n \
-             fn same() {{\n\
-             -    old();\n\
-             +    new();\n\
-             diff --git a/src/changed.rs b/src/changed.rs\n\
-             index 3333333..4444444 100644\n\
-             --- a/src/changed.rs\n\
-             +++ b/src/changed.rs\n\
-             @@ -1,2 +1,2 @@\n \
-             fn changed() {{\n\
-             -    before();\n\
-             +    {changed_to}();\n"
-        );
         crate::forge::pr_open::prepare_open_pr(
             details.clone(),
-            crate::vcs::diff_parser::git_fixture_file_patches(&patch),
+            crate::vcs::diff_parser::git_fixture_file_patches(patch),
             Vec::new(),
             PullRequestReviewMetadata::default(),
             PullRequestInfo::from_details(details),
@@ -1878,5 +2224,526 @@ mod tests {
     fn should_reject_a_repo_that_is_not_a_directory() {
         let err = open_pr_session("7", Path::new("octo/demo"), &mut Vec::new()).unwrap_err();
         assert!(matches!(err, TuicrError::InvalidInput(_)), "{err}");
+    }
+
+    // ---- review hunks / mark / unmark ----------------------------------------
+
+    /// A patch of one file holding `hunks`, each given with its `@@` header.
+    fn file_patch(path: &str, hunks: &[&str]) -> String {
+        format!(
+            "diff --git a/{path} b/{path}\nindex 1111111..2222222 100644\n--- a/{path}\n+++ b/{path}\n{}",
+            hunks.concat()
+        )
+    }
+
+    fn import_hunk(owner: &str) -> String {
+        format!("@@ -1,2 +1,3 @@\n use {owner};\n+use std::fmt;\n fn {owner}() {{}}\n")
+    }
+
+    /// `src/a.rs` and `src/b.rs` add the same import, `src/c.rs` adds 41
+    /// lines, `src/d.rs` has a logic hunk and a unique one.
+    fn hunks_pr(head: &str) -> OpenedPullRequest {
+        let big: String = (0..41).map(|i| format!("+let v{i} = {i};\n")).collect();
+        let patch = [
+            file_patch("src/a.rs", &[&import_hunk("a")]),
+            file_patch("src/b.rs", &[&import_hunk("b")]),
+            file_patch(
+                "src/c.rs",
+                &[&format!("@@ -1,1 +1,42 @@\n fn c() {{}}\n{big}")],
+            ),
+            file_patch(
+                "src/d.rs",
+                &[
+                    "@@ -10,3 +10,3 @@\n top();\n-    old();\n+    new();\n bottom();\n",
+                    "@@ -50,2 +50,3 @@\n tail();\n+    extra();\n end();\n",
+                ],
+            ),
+        ]
+        .concat();
+        opened_pr_with_patch(head, &patch)
+    }
+
+    fn hunks_json(
+        opened: &OpenedPullRequest,
+        session: &ReviewSession,
+        filter: &HunkFilter,
+    ) -> serde_json::Value {
+        let output = build_hunks_output(
+            Path::new("/sessions/s.json"),
+            session,
+            &opened.diff_files,
+            HEAD_A,
+            filter,
+        )
+        .unwrap();
+        serde_json::to_value(output).unwrap()
+    }
+
+    fn hunk_of<'a>(json: &'a serde_json::Value, path: &str, hunk: u64) -> &'a serde_json::Value {
+        json["hunks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|h| h["path"] == path && h["hunk"] == hunk)
+            .unwrap_or_else(|| panic!("no hunk {hunk} of {path} in {json}"))
+    }
+
+    fn key_of(opened: &OpenedPullRequest, path: &str, hunk_idx: usize) -> String {
+        opened
+            .diff_files
+            .iter()
+            .find(|f| f.display_path() == &PathBuf::from(path))
+            .unwrap()
+            .hunk_review_key(hunk_idx)
+            .unwrap()
+    }
+
+    #[test]
+    fn should_describe_each_hunk_of_the_pr_diff() {
+        // given a PR session with no marks
+        let opened = hunks_pr(HEAD_A);
+
+        // when the hunks are listed
+        let json = hunks_json(&opened, &opened.session, &HunkFilter::default());
+
+        // then they come in diff order with the key-based id, ranges and counts
+        assert_eq!(json["session"], "/sessions/s.json");
+        assert_eq!(json["head_sha"], HEAD_A);
+        assert_eq!(
+            json["progress"],
+            serde_json::json!({"hunks": 5, "reviewed": 0, "agent_marked": 0})
+        );
+        let paths: Vec<_> = json["hunks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|h| (h["path"].as_str().unwrap(), h["hunk"].as_u64().unwrap()))
+            .collect();
+        assert_eq!(
+            paths,
+            [
+                ("src/a.rs", 1),
+                ("src/b.rs", 1),
+                ("src/c.rs", 1),
+                ("src/d.rs", 1),
+                ("src/d.rs", 2)
+            ]
+        );
+        let first = hunk_of(&json, "src/a.rs", 1);
+        assert_eq!(
+            first["id"],
+            format!("src/a.rs@{}", key_of(&opened, "src/a.rs", 0))
+        );
+        assert_eq!(first["reviewed"], false);
+        assert_eq!(first["comments"], 0);
+        assert_eq!(
+            (first["old_start"].as_u64(), first["old_lines"].as_u64()),
+            (Some(1), Some(2))
+        );
+        assert_eq!(
+            (first["new_start"].as_u64(), first["new_lines"].as_u64()),
+            (Some(1), Some(3))
+        );
+        assert_eq!(
+            (first["added"].as_u64(), first["removed"].as_u64()),
+            (Some(1), Some(0))
+        );
+        assert!(first.get("reviewed_by").is_none());
+        // and the text is the unified diff of the hunk
+        assert_eq!(
+            first["text"],
+            "@@ -1,2 +1,3 @@\n use a;\n+use std::fmt;\n fn a() {}\n"
+        );
+        let logic = hunk_of(&json, "src/d.rs", 1);
+        assert_eq!(
+            (logic["added"].as_u64(), logic["removed"].as_u64()),
+            (Some(1), Some(1))
+        );
+        assert!(
+            logic["text"]
+                .as_str()
+                .unwrap()
+                .contains("-    old();\n+    new();")
+        );
+    }
+
+    #[test]
+    fn should_group_hunks_that_make_the_same_change_and_only_those() {
+        let opened = hunks_pr(HEAD_A);
+
+        let json = hunks_json(&opened, &opened.session, &HunkFilter::default());
+
+        let a = hunk_of(&json, "src/a.rs", 1)["group"].clone();
+        assert!(a.as_str().is_some_and(|group| group.len() == 12));
+        assert_eq!(hunk_of(&json, "src/b.rs", 1)["group"], a);
+        for (path, hunk) in [("src/c.rs", 1), ("src/d.rs", 1), ("src/d.rs", 2)] {
+            assert!(hunk_of(&json, path, hunk).get("group").is_none(), "{path}");
+        }
+    }
+
+    #[test]
+    fn should_group_by_changed_lines_ignoring_context_and_surrounding_whitespace() {
+        // given two hunks that add the same line with other context and indentation
+        let patch = [
+            file_patch(
+                "src/x.rs",
+                &["@@ -1,2 +1,3 @@\n one\n+    shared();\n two\n"],
+            ),
+            file_patch(
+                "src/y.rs",
+                &["@@ -7,2 +7,3 @@\n three\n+shared();  \n four\n"],
+            ),
+        ]
+        .concat();
+        let opened = opened_pr_with_patch(HEAD_A, &patch);
+
+        let json = hunks_json(&opened, &opened.session, &HunkFilter::default());
+
+        assert_eq!(
+            hunk_of(&json, "src/x.rs", 1)["group"],
+            hunk_of(&json, "src/y.rs", 1)["group"]
+        );
+        assert!(hunk_of(&json, "src/x.rs", 1)["group"].is_string());
+    }
+
+    #[test]
+    fn should_leave_out_the_text_of_a_hunk_with_more_than_forty_changed_lines() {
+        let opened = hunks_pr(HEAD_A);
+
+        let json = hunks_json(&opened, &opened.session, &HunkFilter::default());
+
+        let big = hunk_of(&json, "src/c.rs", 1);
+        assert_eq!(big["added"], 41);
+        assert_eq!(big["truncated"], true);
+        assert!(big.get("text").is_none());
+        assert!(hunk_of(&json, "src/a.rs", 1).get("truncated").is_none());
+    }
+
+    #[test]
+    fn should_report_who_marked_each_hunk_reviewed() {
+        // given an agent mark, a reviewer mark and a file-level mark
+        let opened = hunks_pr(HEAD_A);
+        let mut session = opened.session.clone();
+        let (a_key, b_key) = (
+            key_of(&opened, "src/a.rs", 0),
+            key_of(&opened, "src/b.rs", 0),
+        );
+        session.mark_hunks_by_agent(&PathBuf::from("src/a.rs"), [a_key], "Claude", "Imports");
+        session
+            .get_file_mut(&PathBuf::from("src/b.rs"))
+            .unwrap()
+            .toggle_hunk_reviewed(b_key);
+        session
+            .get_file_mut(&PathBuf::from("src/d.rs"))
+            .unwrap()
+            .mark_scope_reviewed();
+
+        // when
+        let json = hunks_json(&opened, &session, &HunkFilter::default());
+
+        // then
+        let a = hunk_of(&json, "src/a.rs", 1);
+        assert_eq!(a["reviewed"], true);
+        assert_eq!(a["reviewed_by"], "agent");
+        assert_eq!(a["agent"], "Claude");
+        assert_eq!(a["reason"], "Imports");
+        let b = hunk_of(&json, "src/b.rs", 1);
+        assert_eq!(
+            (&b["reviewed"], &b["reviewed_by"]),
+            (&true.into(), &"user".into())
+        );
+        assert!(b.get("agent").is_none() && b.get("file_reviewed").is_none());
+        let d = hunk_of(&json, "src/d.rs", 2);
+        assert_eq!(
+            (&d["reviewed"], &d["reviewed_by"]),
+            (&true.into(), &"user".into())
+        );
+        assert_eq!(d["file_reviewed"], true);
+        assert_eq!(hunk_of(&json, "src/c.rs", 1)["reviewed"], false);
+        // and progress counts file-level hunks as reviewed
+        assert_eq!(
+            json["progress"],
+            serde_json::json!({"hunks": 5, "reviewed": 4, "agent_marked": 1})
+        );
+    }
+
+    #[test]
+    fn should_count_local_line_comments_inside_each_hunk_by_side() {
+        // given comments in src/d.rs: new side in hunk 1, old side in hunk 1,
+        // a range reaching into hunk 2, a dismissed one, and one outside both
+        let opened = hunks_pr(HEAD_A);
+        let mut session = opened.session.clone();
+        let review = session.get_file_mut(&PathBuf::from("src/d.rs")).unwrap();
+        let note = |side: LineSide| {
+            Comment::new("n".to_string(), CommentType::from_id("note"), Some(side))
+        };
+        review.add_line_comment(11, note(LineSide::New));
+        review.add_line_comment(12, note(LineSide::Old));
+        review.add_line_comment(
+            51,
+            Comment::new_with_range(
+                "r".to_string(),
+                CommentType::from_id("note"),
+                Some(LineSide::New),
+                LineRange::new(49, 51),
+            ),
+        );
+        let mut dismissed = note(LineSide::New);
+        dismissed.dismissed = true;
+        review.add_line_comment(11, dismissed);
+        review.add_line_comment(30, note(LineSide::New));
+        // new side 12 is inside the new range 10..12, old side 12 inside 10..12,
+        // but old side 13 is not
+        review.add_line_comment(13, note(LineSide::Old));
+
+        // when
+        let json = hunks_json(&opened, &session, &HunkFilter::default());
+
+        // then
+        assert_eq!(hunk_of(&json, "src/d.rs", 1)["comments"], 2);
+        assert_eq!(hunk_of(&json, "src/d.rs", 2)["comments"], 1);
+        assert_eq!(hunk_of(&json, "src/a.rs", 1)["comments"], 0);
+    }
+
+    #[test]
+    fn should_filter_hunks_by_path_prefix_and_reviewed_state_keeping_whole_pr_progress() {
+        let opened = hunks_pr(HEAD_A);
+        let mut session = opened.session.clone();
+        session.mark_hunks_by_agent(
+            &PathBuf::from("src/d.rs"),
+            [key_of(&opened, "src/d.rs", 0)],
+            "Claude",
+            "Imports",
+        );
+
+        let by_path = hunks_json(
+            &opened,
+            &session,
+            &HunkFilter {
+                path_prefix: Some("src/d"),
+                unreviewed: false,
+            },
+        );
+        let unreviewed = hunks_json(
+            &opened,
+            &session,
+            &HunkFilter {
+                path_prefix: Some("src/d"),
+                unreviewed: true,
+            },
+        );
+
+        assert_eq!(by_path["hunks"].as_array().unwrap().len(), 2);
+        let left = unreviewed["hunks"].as_array().unwrap();
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0]["hunk"], 2);
+        assert_eq!(
+            unreviewed["progress"],
+            serde_json::json!({"hunks": 5, "reviewed": 1, "agent_marked": 1})
+        );
+    }
+
+    #[test]
+    fn should_fail_when_the_pr_moved_past_the_session_head() {
+        let opened = hunks_pr(HEAD_A);
+
+        let err = build_hunks_output(
+            Path::new("/sessions/s.json"),
+            &opened.session,
+            &opened.diff_files,
+            HEAD_B,
+            &HunkFilter::default(),
+        )
+        .unwrap_err();
+
+        assert!(matches!(err, TuicrError::InvalidInput(_)), "{err}");
+        assert!(err.to_string().contains("tuicr review open"), "{err}");
+    }
+
+    #[test]
+    fn should_list_hunks_for_pr_sessions_only() {
+        let temp = tempdir().unwrap();
+        let repo = temp.path().join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        let store = ReviewStore::with_reviews_dir(temp.path().join("reviews"));
+        let session_ref = store.save_review(&test_session(repo.clone())).unwrap();
+
+        let err = run_with_writer(
+            ReviewCommand::Hunks {
+                session: session_ref.path().display().to_string(),
+                repo,
+                path: None,
+                unreviewed: false,
+            },
+            &mut Vec::new(),
+        )
+        .unwrap_err();
+
+        assert!(matches!(err, TuicrError::InvalidInput(_)));
+        assert!(err.to_string().contains("PR sessions only"), "{err}");
+    }
+
+    fn run_json(command: ReviewCommand) -> serde_json::Value {
+        let mut out = Vec::new();
+        run_with_writer(command, &mut out).unwrap();
+        serde_json::from_slice(&out).unwrap()
+    }
+
+    fn mark_command(ids: Vec<String>, reason: &str) -> ReviewCommand {
+        ReviewCommand::Mark {
+            session: PR_SLUG.to_string(),
+            reason: reason.to_string(),
+            username: Some("Claude".to_string()),
+            repo: PathBuf::from("."),
+            ids,
+        }
+    }
+
+    fn unmark_command(ids: Vec<String>, reason: Option<&str>, all: bool) -> ReviewCommand {
+        ReviewCommand::Unmark {
+            session: PR_SLUG.to_string(),
+            repo: PathBuf::from("."),
+            reason: reason.map(str::to_string),
+            all,
+            ids,
+        }
+    }
+
+    #[test]
+    fn should_mark_and_unmark_hunks_of_a_pr_session_through_the_cli() {
+        // given a PR session where the reviewer marked one hunk
+        let _dir = with_reviews_dir();
+        let opened = hunks_pr(HEAD_A);
+        let ensured = ensure_pr_session(hunks_pr(HEAD_A), None).unwrap();
+        let a = format!("src/a.rs@{}", key_of(&opened, "src/a.rs", 0));
+        let b = format!("src/b.rs@{}", key_of(&opened, "src/b.rs", 0));
+        let d1 = format!("src/d.rs@{}", key_of(&opened, "src/d.rs", 0));
+        let d2 = format!("src/d.rs@{}", key_of(&opened, "src/d.rs", 1));
+        let mut session = storage::load_session(&ensured.path).unwrap();
+        session
+            .get_file_mut(&PathBuf::from("src/b.rs"))
+            .unwrap()
+            .toggle_hunk_reviewed(key_of(&opened, "src/b.rs", 0));
+        ReviewStore::new().save_review(&session).unwrap();
+
+        // when an agent marks three hunks, one of them the reviewer's, one unknown
+        let marked = run_json(mark_command(
+            vec![a.clone(), b.clone(), d1.clone(), "src/zzz.rs@k".to_string()],
+            "Imports",
+        ));
+
+        // then
+        assert_eq!(
+            marked,
+            serde_json::json!({"marked": 2, "already_reviewed": 1, "unknown": ["src/zzz.rs@k"]})
+        );
+        let saved = storage::load_session(&ensured.path).unwrap();
+        let mark = saved
+            .agent_hunk_mark(&PathBuf::from("src/a.rs"), &key_of(&opened, "src/a.rs", 0))
+            .unwrap();
+        assert_eq!(
+            (mark.by.as_str(), mark.reason.as_str()),
+            ("Claude", "Imports")
+        );
+        assert_eq!(saved.agent_marked_hunk_count(), 2);
+
+        // and a later mark of another hunk with an unmatched reason
+        let again = run_json(mark_command(vec![d2.clone()], "Fixtures"));
+        assert_eq!(
+            again,
+            serde_json::json!({"marked": 1, "already_reviewed": 0})
+        );
+
+        // when unmarking by id: one agent mark, the reviewer's mark, a hunk never marked
+        let by_id = run_json(unmark_command(
+            vec![a.clone(), b.clone(), "src/c.rs@zz".to_string()],
+            None,
+            false,
+        ));
+        assert_eq!(
+            by_id,
+            serde_json::json!({"unmarked": 1, "left_user_marks": 1, "not_marked": 1})
+        );
+        // by reason, an exact match
+        let by_reason = run_json(unmark_command(Vec::new(), Some("Fixtures"), false));
+        assert_eq!(by_reason["unmarked"], 1);
+        // and all
+        let all = run_json(unmark_command(Vec::new(), None, true));
+        assert_eq!(all["unmarked"], 1);
+        let saved = storage::load_session(&ensured.path).unwrap();
+        assert_eq!(saved.agent_marked_hunk_count(), 0);
+        assert!(
+            saved.is_hunk_reviewed(&PathBuf::from("src/b.rs"), &key_of(&opened, "src/b.rs", 0))
+        );
+    }
+
+    #[test]
+    fn should_reject_a_mark_with_a_long_reason_or_a_malformed_id_without_writing() {
+        let _dir = with_reviews_dir();
+        let ensured = ensure_pr_session(opened_pr(HEAD_A, "first"), None).unwrap();
+        let bytes = fs::read(&ensured.path).unwrap();
+
+        let long = run_with_writer(
+            mark_command(vec!["src/same.rs@k".to_string()], &"x".repeat(121)),
+            &mut Vec::new(),
+        );
+        let blank = run_with_writer(
+            mark_command(vec!["src/same.rs@k".to_string()], "  "),
+            &mut Vec::new(),
+        );
+        let malformed = run_with_writer(
+            mark_command(vec!["src/same.rs".to_string()], "Imports"),
+            &mut Vec::new(),
+        );
+        let no_selector = run_with_writer(unmark_command(Vec::new(), None, false), &mut Vec::new());
+
+        assert!(long.unwrap_err().to_string().contains("short label"));
+        assert!(matches!(blank, Err(TuicrError::InvalidInput(_))));
+        assert!(matches!(malformed, Err(TuicrError::InvalidInput(_))));
+        assert!(matches!(no_selector, Err(TuicrError::InvalidInput(_))));
+        assert_eq!(fs::read(&ensured.path).unwrap(), bytes);
+    }
+
+    #[test]
+    fn should_default_the_agent_name_and_remove_a_session_emptied_by_unmark() {
+        // given a session that holds nothing but one agent mark
+        let _dir = with_reviews_dir();
+        let ensured = ensure_pr_session(opened_pr(HEAD_A, "first"), None).unwrap();
+        run_json(ReviewCommand::Mark {
+            session: PR_SLUG.to_string(),
+            reason: "Imports".to_string(),
+            username: None,
+            repo: PathBuf::from("."),
+            ids: vec!["src/same.rs@k".to_string()],
+        });
+        let saved = storage::load_session(&ensured.path).unwrap();
+        let (_, _, mark) = saved.agent_hunk_marks()[0];
+        assert_eq!(mark.by, "agent");
+        assert!(saved.has_reviewed_state());
+
+        // when the mark is removed
+        run_json(unmark_command(Vec::new(), None, true));
+
+        // then the empty ephemeral session goes, like after `review delete`
+        assert!(!ensured.path.exists());
+    }
+
+    #[test]
+    fn should_keep_an_open_session_when_unmark_empties_it() {
+        let _dir = with_reviews_dir();
+        let ensured = ensure_pr_session(opened_pr(HEAD_A, "first"), None).unwrap();
+        run_json(mark_command(vec!["src/same.rs@k".to_string()], "Imports"));
+        let reviews = storage::get_reviews_dir().unwrap();
+        let session = storage::load_session(&ensured.path).unwrap();
+        storage::mark_session_active_in_dir(&session, &ensured.path, &reviews).unwrap();
+
+        run_json(unmark_command(Vec::new(), None, true));
+
+        assert!(ensured.path.exists());
+        assert!(
+            !storage::load_session(&ensured.path)
+                .unwrap()
+                .has_reviewed_state()
+        );
     }
 }

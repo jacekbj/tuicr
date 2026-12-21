@@ -530,6 +530,20 @@ pub(super) fn hunk_header_text_and_style(
     }
 }
 
+/// ` · Claude: Imports`, the dimmed label after the header of a hunk an
+/// agent marked reviewed. `row_height` adds the same text to its width math.
+pub(super) fn hunk_agent_label(app: &App, file_idx: usize, hunk_idx: usize) -> Option<String> {
+    app.agent_hunk_label(file_idx, hunk_idx)
+}
+
+/// `agent: Imports `, the dimmed hint on a collapsed file header whose hunks
+/// are all marked, some by an agent (empty when there is none).
+pub(super) fn file_agent_hint(app: &App, file_idx: usize) -> String {
+    app.collapsed_file_agent_hint(file_idx)
+        .map(|hint| format!("\u{00b7} {hint} "))
+        .unwrap_or_default()
+}
+
 /// Render an expander line with direction arrow
 pub(super) fn render_expander_line(
     lines: &mut Vec<Line<'_>>,
@@ -1491,7 +1505,7 @@ pub(super) fn append_review_comments_section<'a>(
         )
     };
 
-    for comment in &app.session.review_comments {
+    for comment in app.session.review_comments.iter().filter(|c| !c.dismissed) {
         let is_being_edited =
             app.editing_comment_id.as_ref() == Some(&comment.id) && is_review_comment_mode;
         let replaced = App::comment_display_lines(comment, panel_width);
@@ -1516,7 +1530,7 @@ pub(super) fn append_review_comments_section<'a>(
                 comment_width,
                 (comment.author != app.username).then_some(comment.author.as_str()),
             );
-            let rows = comment_panel::mark_reply(comment, rows);
+            let rows = comment_panel::decorate_local_comment(app, comment, rows);
             push_with_indicator(lines, line_idx, current_line_idx, &app.theme, rows);
         }
     }
@@ -1592,6 +1606,10 @@ pub(super) fn append_file_preamble<'a>(
         lines.push(Line::from(vec![
             Span::styled(indicator, styles::current_line_indicator_style(&app.theme)),
             Span::styled(header_text, styles::file_header_style(&app.theme)),
+            Span::styled(
+                file_agent_hint(app, file_idx),
+                styles::dim_style(&app.theme),
+            ),
             Span::styled(HEADER_RULE, styles::file_header_style(&app.theme)),
         ]));
         *line_idx += 1;
@@ -1666,7 +1684,7 @@ pub(super) fn append_file_preamble<'a>(
                     comment_width,
                     (comment.author != app.username).then_some(comment.author.as_str()),
                 );
-                let rows = comment_panel::mark_reply(comment, rows);
+                let rows = comment_panel::decorate_local_comment(app, comment, rows);
                 push_with_indicator(lines, line_idx, current_line_idx, &app.theme, rows);
             }
         }
@@ -1819,10 +1837,14 @@ pub(super) fn append_gap_and_hunk_header<'a>(
     let (hunk_header_text, hunk_header_style) =
         hunk_header_text_and_style(&app.theme, hunk, is_hunk_reviewed);
     let indicator = cursor_indicator_spaced(*line_idx, current_line_idx);
-    lines.push(Line::from(vec![
+    let mut header_spans = vec![
         Span::styled(indicator, styles::current_line_indicator_style(&app.theme)),
         Span::styled(hunk_header_text, hunk_header_style),
-    ]));
+    ];
+    if let Some(label) = hunk_agent_label(app, file_idx, hunk_idx) {
+        header_spans.push(Span::styled(label, styles::dim_style(&app.theme)));
+    }
+    lines.push(Line::from(header_spans));
     *line_idx += 1;
     if app.should_collapse_hunk(file_idx, hunk_idx) {
         HunkBody::Folded

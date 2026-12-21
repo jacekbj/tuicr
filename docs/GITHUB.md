@@ -91,6 +91,10 @@ collapsed says how many of its threads are new (`· 2 comments (1 new)`).
 Forges that report comment ids (GitHub, GitLab and others) get the tags; a comment without an
 id or URL is never tagged.
 
+`u` / `U` jump to the next / previous new comment. Local comments an agent wrote into the session
+are tagged, counted and marked the same way, in any review, not only a PR
+([REVIEW_CLI.md](REVIEW_CLI.md#new-and-seen-agent-comments)).
+
 ### Open a comment on GitHub
 
 A remote comment's badge is a terminal hyperlink (OSC 8) to the comment on the forge: the thread

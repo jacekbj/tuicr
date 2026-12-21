@@ -340,6 +340,7 @@ pub fn render_status_bar(frame: &mut Frame, app: &App, area: Rect) {
             InputMode::SubmitActionPicker => " SUBMIT ".to_string(),
             InputMode::ThemePicker => " THEME ".to_string(),
             InputMode::FilePicker => " FILES ".to_string(),
+            InputMode::AgentMarks => " MARKS ".to_string(),
         };
 
         let mode_span = Span::styled(mode_str, styles::mode_style(theme));
@@ -375,11 +376,8 @@ pub fn render_status_bar(frame: &mut Frame, app: &App, area: Rect) {
                 InputMode::Comment => Cow::Borrowed("   ctrl-s save \u{00b7} esc cancel"),
                 InputMode::Help => Cow::Borrowed("   / search · n/N match · q/?/esc close"),
                 InputMode::MessageDetails => Cow::Borrowed("   j/k scroll · q/esc close"),
-                InputMode::Summary if app.is_pr_mode() => Cow::Borrowed(
-                    "   j/k select · a pending/all/new · s seen · dd delete · ↵ jump · q/esc close",
-                ),
                 InputMode::Summary => Cow::Borrowed(
-                    "   j/k select · a pending/all · dd delete · ↵ jump · q/esc close",
+                    "   j/k select · a pending/all/new · s seen · dd delete · ↵ jump · q/esc close",
                 ),
                 InputMode::Confirm => Cow::Borrowed("   y yes \u{00b7} n no"),
                 InputMode::CommitSelect => Cow::Borrowed(
@@ -403,20 +401,33 @@ pub fn render_status_bar(frame: &mut Frame, app: &App, area: Rect) {
                 InputMode::FilePicker => Cow::Borrowed(
                     "   j/k move \u{00b7} \u{21b5} open \u{00b7} / filter \u{00b7} esc cancel",
                 ),
+                InputMode::AgentMarks => Cow::Borrowed(
+                    "   j/k move \u{00b7} \u{21b5} jump \u{00b7} x unmark \u{00b7} q/esc close",
+                ),
             }
         };
         let hints_span = Span::styled(hints, Style::default().fg(theme.fg_secondary));
 
         let mut spans = vec![mode_span];
-        // Remote comments the reviewer has not marked seen, so a returning
-        // reviewer sees at once whether anything changed.
-        let new_comments = app.new_remote_comment_count();
+        // Comments the reviewer has not marked seen (remote ones, and local
+        // ones by an agent), so a returning reviewer sees at once whether
+        // anything changed.
+        let new_comments = app.new_comment_count();
         if new_comments > 0 {
             spans.push(Span::styled(
                 format!(" {new_comments} new "),
                 Style::default()
                     .fg(theme.diff_hunk_header)
                     .add_modifier(Modifier::BOLD),
+            ));
+        }
+        // Threads the reviewer dismissed, which are out of sight; `:summary`
+        // (All scope) lists them and `x` there restores one.
+        let dismissed = app.dismissed_thread_count();
+        if dismissed > 0 {
+            spans.push(Span::styled(
+                format!(" {dismissed} dismissed "),
+                styles::dim_style(theme),
             ));
         }
         // Comments `comment_authors` hides, so nothing is out of sight
