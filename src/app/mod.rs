@@ -627,6 +627,9 @@ pub enum InputMode {
     /// Popup opened by `:marks`: what agents marked reviewed, in batches.
     /// `Enter` jumps to a hunk, `x` unmarks a batch or a hunk.
     AgentMarks,
+    /// Popup opened by `:guide`: the review guide's overview, its stops with
+    /// their progress, and the selected stop's note. `Enter` jumps to it.
+    Guide,
 }
 
 /// CommandCompletionState keeps one Tab-completion run anchored to the text
@@ -1333,6 +1336,8 @@ pub struct App {
     pub file_picker: FilePickerState,
     /// `:marks` popup state.
     pub agent_marks: AgentMarksState,
+    /// `:guide` popup state.
+    pub guide: GuideState,
     pub command_buffer: String,
     pub(crate) command_completion: Option<CommandCompletionState>,
     pub(crate) command_return_mode: InputMode,
@@ -2139,6 +2144,52 @@ impl AgentMarksState {
     }
 }
 
+/// One row of the `:guide` popup (`InputMode::Guide`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GuideRow {
+    /// A stop of the guide.
+    Stop {
+        /// 0-based position of the stop in the guide.
+        index: usize,
+        title: String,
+        note: String,
+        /// The stop's hunks in the stored guide.
+        hunks: usize,
+        /// Of those, how many the loaded diff holds.
+        in_view: usize,
+        /// Of those in view, how many read reviewed.
+        reviewed: usize,
+        /// Where `Enter` goes: the first hunk in view still to review, else
+        /// the first in view.
+        target: Option<(PathBuf, String)>,
+    },
+    /// Hunks of the loaded diff that no stop names.
+    Rest {
+        hunks: usize,
+        reviewed: usize,
+        target: Option<(PathBuf, String)>,
+    },
+}
+
+/// `:guide` popup state (`InputMode::Guide`). Rows are built when the popup
+/// opens and again when an external merge changes the guide.
+#[derive(Default)]
+pub struct GuideState {
+    pub rows: Vec<GuideRow>,
+    /// Selection + scroll offset into `rows`.
+    pub list_state: ratatui::widgets::ListState,
+}
+
+impl GuideState {
+    pub fn selected(&self) -> usize {
+        self.list_state.selected().unwrap_or(0)
+    }
+
+    pub fn select(&mut self, index: usize) {
+        self.list_state.select(Some(index));
+    }
+}
+
 /// `<leader>p` file picker state (`InputMode::FilePicker`).
 ///
 /// `candidates` pairs each listed file's absolute `diff_files` index with its
@@ -2434,6 +2485,7 @@ mod file_filter;
 mod file_picker;
 mod gaps;
 mod generated;
+mod guide;
 mod init;
 mod modes;
 mod navigation;

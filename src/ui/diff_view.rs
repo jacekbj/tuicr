@@ -530,10 +530,17 @@ pub(super) fn hunk_header_text_and_style(
     }
 }
 
-/// ` · Claude: Imports`, the dimmed label after the header of a hunk an
-/// agent marked reviewed. `row_height` adds the same text to its width math.
-pub(super) fn hunk_agent_label(app: &App, file_idx: usize, hunk_idx: usize) -> Option<String> {
-    app.agent_hunk_label(file_idx, hunk_idx)
+/// The dimmed label after a hunk header: ` · Claude: Imports` when an agent
+/// marked the hunk reviewed, then ` · 2/6 Round state machine` when the review
+/// guide names it. `None` when neither applies. `row_height` measures this
+/// same text, so both must keep calling this one function.
+pub(super) fn hunk_header_label(app: &App, file_idx: usize, hunk_idx: usize) -> Option<String> {
+    let agent = app.agent_hunk_label(file_idx, hunk_idx);
+    let guide = app.guide_hunk_label(file_idx, hunk_idx);
+    match (agent, guide) {
+        (None, None) => None,
+        (agent, guide) => Some(agent.unwrap_or_default() + &guide.unwrap_or_default()),
+    }
 }
 
 /// `agent: Imports `, the dimmed hint on a collapsed file header whose hunks
@@ -1841,7 +1848,7 @@ pub(super) fn append_gap_and_hunk_header<'a>(
         Span::styled(indicator, styles::current_line_indicator_style(&app.theme)),
         Span::styled(hunk_header_text, hunk_header_style),
     ];
-    if let Some(label) = hunk_agent_label(app, file_idx, hunk_idx) {
+    if let Some(label) = hunk_header_label(app, file_idx, hunk_idx) {
         header_spans.push(Span::styled(label, styles::dim_style(&app.theme)));
     }
     lines.push(Line::from(header_spans));

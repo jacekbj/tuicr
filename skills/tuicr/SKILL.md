@@ -325,6 +325,52 @@ mark collapses in the reviewer's diff, so a wrong mark hides code from them.
 Do not unmark hunks the user marked: `unmark` only removes agent marks and counts the rest in
 `left_user_marks`.
 
+## Write A Review Guide
+
+Use this when the user asks for a guided review or a reading order ("walk me through this PR",
+"what should I read first"). It works on PR sessions. A guide labels hunks and orders a walk
+through them; it hides and reorders nothing.
+
+1. Open the session if needed (`tuicr review open <number> --repo <checkout>`), then list its
+   hunks:
+
+   ```bash
+   tuicr review hunks --session <slug> --repo <checkout>
+   ```
+
+2. Read the PR description and the whole diff, then group the hunks into 3 to 8 stops.
+3. Order the stops, most important first:
+   1. Changes to stored data and to contracts other code relies on: schemas, migrations, public
+      interfaces, events.
+   2. The core logic and decisions of the change.
+   3. Access control and input validation.
+   4. Callers and wiring.
+   5. The mechanical remainder: renames, imports, formatting.
+
+   Put a test with the stop it covers, as that stop's last hunks.
+4. Give each stop a title (a label of at most 80 characters, not a sentence) and a note of one to
+   three sentences: what the stop does and how it connects to other stops, by number ("Stop 3's
+   handler calls this"). Every hunk worth reading belongs to exactly one stop. A hunk you leave out
+   is still shown; the guide popup counts it as not in the guide.
+5. Write the guide and store it:
+
+   ```bash
+   tuicr review guide set --session <slug> --username Claude --input - <<'EOF'
+   { "overview": "One or two sentences on the change.",
+     "stops": [ { "title": "Round state machine",
+                  "note": "The new states and their transitions. Stop 2 wires them in.",
+                  "hunks": ["src/round.rs@hunk-content-v1:1c9e0f6a2b7d4e85:0"] } ] }
+   EOF
+   ```
+
+   It prints `{ "stops": 6, "hunks": 23, "replaced": false }`. A hunk named twice, an unknown
+   path or an unknown field fails the whole command and nothing is saved.
+6. Tell the user the stops in order, and that `t` walks the hunks in that order, `T` goes back,
+   and `:guide` shows the overview and the notes.
+
+`guide set` replaces the whole guide. Run it again after the PR's head moves. `tuicr review guide
+show` prints the stored guide and `tuicr review guide clear` removes it.
+
 ## Answer The Reviewer's Questions
 
 Use this when the user asks you to watch a review for their questions ("watch

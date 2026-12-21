@@ -7,6 +7,54 @@ don't conflict with it.
 
 Each entry says what changed, how to use it, and where it landed.
 
+## 2026-12-21: Review guide: an agent orders the hunks, tuicr walks them
+
+On branch `feat/local-comment-seen` (builds on the agent marks below).
+
+- An agent writes a reading order into a review: `tuicr review guide set
+  --session <s> --username Claude --input <JSON|@FILE|->` with `{ "overview":
+  "...", "stops": [ { "title": "...", "note": "...", "hunks": ["<path>@<key>"]
+  } ] }`, most important stop first. It prints `{ "stops": 6, "hunks": 23,
+  "replaced": false }` and replaces any guide there. `tuicr review guide show`
+  prints it (`{ "guide": null }` when none), `tuicr review guide clear` removes
+  it. Hunk ids come from `review hunks`, so PR sessions in practice.
+- Refused, nothing saved: unknown fields, a malformed id, a path the session
+  does not have, an empty or multi-line title or one over 80 characters, an
+  overview over 2000 or a note over 1000 characters, no stops or more than 50,
+  a stop without hunks, a hunk named twice (`hunk <id> is in stops 2 and 4`).
+  A key the diff does not hold is accepted and shows as not in view.
+- In the TUI: a message when a guide arrives (`Claude wrote a guide: 6 stops ·
+  :guide opens it`, or `The guide was removed`); each guide hunk's header ends
+  with a dimmed ` · 2/6 Round state machine` (after an agent's mark label when
+  both apply); `t` jumps to the next unreviewed hunk in guide order across
+  files, `T` back, and the status line says `Stop 2/6 · Round state machine ·
+  hunk 1/3`; `:guide` (or `<leader>g`) opens a popup with the overview, a row
+  per stop with its progress (`✓ 1. Schema change   2/2 reviewed`, `· 2 not
+  in this view`), a row for the hunks no stop names, and the selected stop's
+  note. `Enter` jumps to the stop's first unreviewed hunk (its first when all
+  are reviewed), revealing it.
+- Decisions: the diff and the tree keep their order and nothing is hidden; the
+  guide is a `guide` field on the session (omitted when none), stored with
+  hunk ids. `t` keeps no position: it reads the guide hunk under the cursor and
+  walks on from there, skipping hunks reviewed with `R` or by `r` on their
+  file, with no wrap-around. The TUI never edits a guide, so an external
+  change is taken whole and a TUI save does not overwrite it. A PR's new head
+  keeps the guide (keys hash the hunk's content). `review clear` keeps it; a
+  session holding only a guide is kept. `t`, `T` and `<leader>g` were unbound.
+- Not done: reordering the tree or the diff; notes drawn in the diff (the
+  popup shows them); stop numbers in the file tree; `review hunks` for local
+  sessions; editing a guide in the TUI (`guide set` replaces it whole); `t`
+  walking hunks outside the guide (the popup counts them, `]` walks them);
+  keeping `t` inside single-file view (it leaves it, like a `:marks` jump).
+- Docs: `docs/REVIEW_CLI.md` (section "A guide for the reviewer"),
+  `docs/CLI.md`, `docs/KEYBINDINGS.md` (section "Review guide"),
+  `docs/INTERNALS.md`, help popup, `skills/tuicr/SKILL.md` (section "Write A
+  Review Guide"). Tests: unit tests in `src/model/guide.rs`,
+  `src/review_store.rs`, `src/review_cli.rs`, `src/cli.rs`,
+  `src/app/tests/guide_tests.rs`, `src/app/tests/agent_hunk_marks_tests.rs`,
+  `src/app/tests/default_keys_tests.rs`, `src/input/keymap.rs`; e2e
+  `review/agent_guide_walk`.
+
 ## 2026-12-19: Agents mark hunks reviewed
 
 On branch `feat/local-comment-seen` (builds on the dismiss and seen marks

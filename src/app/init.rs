@@ -582,6 +582,7 @@ impl App {
             theme_picker: ThemePickerState::default(),
             file_picker: FilePickerState::default(),
             agent_marks: AgentMarksState::default(),
+            guide: GuideState::default(),
             command_buffer: String::new(),
             command_completion: None,
             command_return_mode: InputMode::Normal,

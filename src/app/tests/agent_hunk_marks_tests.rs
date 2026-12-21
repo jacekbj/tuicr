@@ -241,3 +241,68 @@ fn should_carry_the_agent_mark_of_a_hunk_that_survives_a_new_pr_head() {
     assert!(carried.agent_hunk_mark(&path, &keys[2]).is_none());
     assert_eq!(carried.agent_marked_hunk_count(), 1);
 }
+
+fn guide(title: &str) -> crate::model::ReviewGuide {
+    crate::model::ReviewGuide::new(
+        "Claude",
+        "",
+        vec![crate::model::GuideStop {
+            title: title.to_string(),
+            note: String::new(),
+            hunks: vec![crate::model::GuideHunk::parse(&format!("{MAIN}@k")).unwrap()],
+        }],
+    )
+    .unwrap()
+}
+
+#[test]
+fn should_take_a_guide_that_appears_changes_or_disappears_on_disk() {
+    // appears
+    let base = session();
+    let mut current = base.clone();
+    let mut latest = base.clone();
+    latest.guide = Some(guide("First"));
+    assert_eq!(
+        App::merge_external_session_changes(&mut current, &base, &latest),
+        1
+    );
+    assert_eq!(current.guide, Some(guide("First")));
+
+    // changes
+    let base = current.clone();
+    let mut latest = base.clone();
+    latest.guide = Some(guide("Second"));
+    App::merge_external_session_changes(&mut current, &base, &latest);
+    assert_eq!(current.guide, Some(guide("Second")));
+
+    // disappears
+    let base = current.clone();
+    let mut latest = base.clone();
+    latest.guide = None;
+    App::merge_external_session_changes(&mut current, &base, &latest);
+    assert_eq!(current.guide, None);
+
+    // unchanged on disk: nothing to take
+    let base = current.clone();
+    let latest = base.clone();
+    assert_eq!(
+        App::merge_external_session_changes(&mut current, &base, &latest),
+        0
+    );
+}
+
+#[test]
+fn should_carry_the_guide_to_a_new_pr_head() {
+    let before = diff_file(vec![hunk("keep")]);
+    let mut previous = session();
+    previous.add_diff_file(&before);
+    previous.guide = Some(guide("Logic"));
+
+    let after = diff_file(vec![hunk("keep"), hunk("fresh")]);
+    let mut next = session();
+    next.add_diff_file(&after);
+    let carried =
+        App::reviewed_state_carried_forward(&previous, next, std::slice::from_ref(&after), &[]);
+
+    assert_eq!(carried.guide, Some(guide("Logic")));
+}

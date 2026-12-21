@@ -322,6 +322,7 @@ fn dispatch_once_inner(app: &mut App, invocation: Invocation) {
         InputMode::ThemePicker => handle_theme_picker_action(app, action),
         InputMode::FilePicker => handle_file_picker_action(app, action),
         InputMode::AgentMarks => handle_agent_marks_action(app, action),
+        InputMode::Guide => handle_guide_action(app, action),
         InputMode::Normal => handle_normal_action(app, action),
     }
 }
@@ -372,6 +373,7 @@ fn handle_mode_independent_action(app: &mut App, invocation: &Invocation) -> boo
         Action::ThemePicker => app.enter_theme_picker_mode(),
         Action::FilePicker => app.enter_file_picker_mode(),
         Action::AgentMarks => app.enter_agent_marks_mode(),
+        Action::Guide => app.enter_guide_mode(),
         Action::Version => app.set_message(format!("tuicr v{}", env!("CARGO_PKG_VERSION"))),
         Action::CheckUpdate => check_for_updates(app),
         Action::Redraw => app.request_full_redraw(),
@@ -556,6 +558,9 @@ fn handle_mouse_event_inner(app: &mut App, event: MouseEvent) {
                 }
                 InputMode::AgentMarks => {
                     app.move_agent_marks_selection(if scroll_up { -1 } else { 1 });
+                }
+                InputMode::Guide => {
+                    app.move_guide_selection(if scroll_up { -1 } else { 1 });
                 }
                 InputMode::CommitSelect | InputMode::Normal if over_commit_list => {
                     wheel_commit_list(app, scroll_up);
@@ -2105,6 +2110,17 @@ pub fn handle_agent_marks_action(app: &mut App, action: Action) {
     }
 }
 
+/// Handle actions in `InputMode::Guide` (the `:guide` popup).
+pub fn handle_guide_action(app: &mut App, action: Action) {
+    match action {
+        Action::CursorDown(n) => app.move_guide_selection(n as isize),
+        Action::CursorUp(n) => app.move_guide_selection(-(n as isize)),
+        Action::SubmitInput => app.confirm_guide(),
+        Action::ExitMode => app.exit_guide_mode(),
+        _ => {}
+    }
+}
+
 /// Handle actions in `InputMode::ThemePicker`. Mirrors
 /// `handle_file_list_action`'s prompt-editing gate: while the `/` filter
 /// draft is open, input goes to `handle_theme_picker_filter_action` instead
@@ -2309,6 +2325,8 @@ fn handle_shared_normal_action(app: &mut App, action: Action) {
         Action::PrevHunk => app.prev_hunk(),
         Action::NextUnreviewedHunk => app.next_unreviewed_hunk(),
         Action::PrevUnreviewedHunk => app.prev_unreviewed_hunk(),
+        Action::NextGuideHunk => app.next_guide_hunk(),
+        Action::PrevGuideHunk => app.prev_guide_hunk(),
         Action::NextComment => app.next_comment(),
         Action::PrevComment => app.prev_comment(),
         Action::NextNewComment => app.next_new_comment(),

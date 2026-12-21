@@ -219,6 +219,7 @@ impl App {
             InputMode::ThemePicker => KeyContext::ThemePicker,
             InputMode::FilePicker => KeyContext::FilePicker,
             InputMode::AgentMarks => KeyContext::AgentMarks,
+            InputMode::Guide => KeyContext::Guide,
         })
     }
 

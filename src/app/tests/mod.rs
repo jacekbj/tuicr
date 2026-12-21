@@ -19,6 +19,7 @@ mod file_picker_tests;
 mod file_session_identity_tests;
 mod find_source_line_tests;
 mod generated_tests;
+mod guide_tests;
 mod hunk_jump_align_tests;
 mod hunk_marks_tests;
 mod local_seen_tests;

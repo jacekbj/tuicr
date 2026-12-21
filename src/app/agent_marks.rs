@@ -20,7 +20,7 @@ const HINT_REASON_MAX_CHARS: usize = 40;
 /// external merge to tell afterwards which marks arrived.
 pub(in crate::app) type AgentMarkSnapshot = BTreeMap<(PathBuf, String), HunkMark>;
 
-fn truncate_chars(text: &str, max: usize) -> String {
+pub(in crate::app) fn truncate_chars(text: &str, max: usize) -> String {
     if text.chars().count() <= max {
         return text.to_string();
     }
@@ -330,23 +330,49 @@ impl App {
     /// `:summary` jump does (its file, and the hunk when it is folded), then
     /// close the popup. Returns whether it got there.
     fn jump_to_marked_hunk(&mut self, path: &PathBuf, key: &str) -> bool {
-        let Some(file_idx) = self
+        if !self
             .diff_files
             .iter()
-            .position(|file| file.display_path() == path)
-        else {
+            .any(|file| file.display_path() == path)
+        {
             self.set_warning(format!("{} is no longer in the diff", path.display()));
             return false;
-        };
-        let Some(hunk_idx) = self
-            .hunk_review_keys_of(&self.diff_files[file_idx])
-            .iter()
-            .position(|candidate| candidate == key)
-        else {
+        }
+        let Some((file_idx, hunk_idx)) = self.locate_hunk(path, key) else {
             self.set_warning("That hunk is no longer in the diff");
             return false;
         };
+        if !self.jump_to_hunk_revealing(file_idx, hunk_idx) {
+            return false;
+        }
+        self.exit_agent_marks_mode();
+        true
+    }
 
+    /// The `(file_idx, hunk_idx)` in `diff_files` of the hunk with this
+    /// display path and review key.
+    pub(in crate::app) fn locate_hunk(&self, path: &PathBuf, key: &str) -> Option<(usize, usize)> {
+        let file_idx = self
+            .diff_files
+            .iter()
+            .position(|file| file.display_path() == path)?;
+        let hunk_idx = self
+            .hunk_review_keys_of(&self.diff_files[file_idx])
+            .iter()
+            .position(|candidate| candidate == key)?;
+        Some((file_idx, hunk_idx))
+    }
+
+    /// Put the cursor on the header of a hunk, revealing it the way a
+    /// `:summary` jump does (its file, and the hunk when it is folded). It
+    /// leaves single-file view. When the hunk stays hidden (by the diff or
+    /// the filters) the view is put back, a warning is set and it returns
+    /// false. It closes no popup.
+    pub(in crate::app) fn jump_to_hunk_revealing(
+        &mut self,
+        file_idx: usize,
+        hunk_idx: usize,
+    ) -> bool {
         let previous_file_idx = self.diff_state.current_file_idx;
         let previous_single_file_view = self.is_single_file_view;
         let previous_revealed_file = self.revealed_reviewed_file.clone();
@@ -378,7 +404,6 @@ impl App {
         self.move_cursor_to_annotation(header);
         self.center_cursor();
         self.focused_panel = FocusedPanel::Diff;
-        self.exit_agent_marks_mode();
         true
     }
 

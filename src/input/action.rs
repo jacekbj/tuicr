@@ -35,6 +35,10 @@ pub enum Action {
     NextUnreviewedHunk,
     /// Previous hunk not marked reviewed (`[`), skipping reviewed files.
     PrevUnreviewedHunk,
+    /// Next unreviewed hunk in the review guide's order (`t`).
+    NextGuideHunk,
+    /// Previous unreviewed hunk in the review guide's order (`T`).
+    PrevGuideHunk,
     NextComment,
     PrevComment,
     NextNewComment,
@@ -111,6 +115,8 @@ pub enum Action {
     AgentMarks,
     /// `x` in the `:marks` popup: unmark the batch or hunk selected.
     UnmarkAgentMarks,
+    /// Open the review guide popup (`:guide`, `<leader>g`).
+    Guide,
     Version,
     CheckUpdate,
     /// Transitional hint for the removed `q`-quits binding: shows a message
@@ -421,6 +427,8 @@ pub const ACTIONS: &[ActionSpec] = &[
     spec(A::PrevHunk, "prev-hunk", Repeat, "Previous hunk shown, marked reviewed or not").cmd(&["prev-hunk"]),
     spec(A::NextUnreviewedHunk, "next-unreviewed-hunk", Repeat, "Next hunk not yet reviewed"),
     spec(A::PrevUnreviewedHunk, "prev-unreviewed-hunk", Repeat, "Previous hunk not yet reviewed"),
+    spec(A::NextGuideHunk, "next-guide-hunk", Repeat, "Next unreviewed hunk in guide order"),
+    spec(A::PrevGuideHunk, "prev-guide-hunk", Repeat, "Previous unreviewed hunk in guide order"),
     spec(A::NextComment, "next-comment", Ignore, "Next comment"),
     spec(A::PrevComment, "prev-comment", Ignore, "Previous comment"),
     spec(
@@ -564,6 +572,7 @@ pub const ACTIONS: &[ActionSpec] = &[
     spec(A::FilePicker, "file-picker", Ignore, "Jump to a file by path"),
     spec(A::AgentMarks, "agent-marks", Ignore, "List the hunks agents marked reviewed, in batches").cmd(&["marks"]),
     spec(A::UnmarkAgentMarks, "unmark-agent-marks", Ignore, "Unmark the selected batch or hunk of agent marks"),
+    spec(A::Guide, "guide", Ignore, "Open the review guide: stops in order, with notes").cmd(&["guide"]),
     // Dialogs
     spec(A::ConfirmYes, "yes", Ignore, "Confirm"),
     spec(A::ConfirmNo, "no", Ignore, "Decline"),

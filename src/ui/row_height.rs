@@ -267,7 +267,7 @@ fn full_row_text(app: &App, idx: usize, annotation: &AnnotatedLine) -> String {
                     .0
                 })
                 .unwrap_or_default();
-            let label = diff_view::hunk_agent_label(app, *file_idx, *hunk_idx).unwrap_or_default();
+            let label = diff_view::hunk_header_label(app, *file_idx, *hunk_idx).unwrap_or_default();
             format!("{indicator_spaced}{text}{label}")
         }
 

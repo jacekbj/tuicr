@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::app::App;
-use crate::cli::{LineSideArg, ReviewCommand};
+use crate::cli::{GuideCommand, LineSideArg, ReviewCommand};
 use crate::config;
 use crate::error::{Result, TuicrError};
 use crate::forge::pr_open::OpenedPullRequest;
@@ -15,7 +15,8 @@ use crate::forge::remote_comments::PrCommentsVisibility;
 use crate::forge::traits::{PrSessionKey, PullRequestTarget};
 use crate::model::comment::{self, CommentLifecycleState};
 use crate::model::{
-    ClearScope, Comment, CommentType, DiffFile, LineRange, LineSide, ReviewSession,
+    ClearScope, Comment, CommentType, DiffFile, GuideHunk, GuideStop, LineRange, LineSide,
+    ReviewGuide, ReviewSession,
 };
 use crate::persistence::{self, storage};
 use crate::review_store::{
@@ -136,6 +137,16 @@ fn run_with_writer(command: ReviewCommand, out: &mut impl Write) -> Result<()> {
             all,
             ids,
         } => unmark_hunks(&session, &repo, reason, all, ids, out),
+        ReviewCommand::Guide { command } => match command {
+            GuideCommand::Set {
+                session,
+                repo,
+                username,
+                input,
+            } => set_guide(&session, &repo, username.as_deref(), &input, out),
+            GuideCommand::Show { session, repo } => show_guide(&session, &repo, out),
+            GuideCommand::Clear { session, repo } => clear_guide(&session, &repo, out),
+        },
     }
 }
 
@@ -981,6 +992,104 @@ fn unmark_hunks(
 
 /// Name stamped on agent marks when `--username` is not given.
 const DEFAULT_MARK_AGENT: &str = "agent";
+
+/// `tuicr review guide set --input` payload.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GuidePayload {
+    #[serde(default)]
+    overview: String,
+    stops: Vec<GuideStopPayload>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GuideStopPayload {
+    title: String,
+    #[serde(default)]
+    note: String,
+    hunks: Vec<String>,
+}
+
+/// Parse a `guide set` payload into a guide by `by`.
+fn parse_guide_payload(input: &str, by: &str) -> Result<ReviewGuide> {
+    let payload: GuidePayload = serde_json::from_str(input)
+        .map_err(|err| TuicrError::InvalidInput(format!("invalid JSON guide payload: {err}")))?;
+    let stops = payload
+        .stops
+        .into_iter()
+        .map(|stop| {
+            let hunks = stop
+                .hunks
+                .iter()
+                .map(|id| {
+                    GuideHunk::parse(id).ok_or_else(|| {
+                        TuicrError::InvalidInput(format!(
+                            "'{id}' is not a hunk id: expected <path>@<hunk key>, as \
+                             `tuicr review hunks` prints"
+                        ))
+                    })
+                })
+                .collect::<Result<Vec<_>>>()?;
+            Ok(GuideStop {
+                title: stop.title,
+                note: stop.note,
+                hunks,
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    ReviewGuide::new(by, &payload.overview, stops).map_err(TuicrError::InvalidInput)
+}
+
+/// `tuicr review guide set`: store a guide, replacing the one there.
+fn set_guide(
+    session: &str,
+    repo: &Path,
+    username: Option<&str>,
+    input: &str,
+    out: &mut impl Write,
+) -> Result<()> {
+    let by = username
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .unwrap_or(DEFAULT_MARK_AGENT);
+    let guide = parse_guide_payload(&read_json_input(input)?, by)?;
+    let store = ReviewStore::new();
+    let session_ref = resolve_session_ref(&store, repo, session)?;
+    let outcome = store.set_guide(&session_ref, guide)?;
+    serde_json::to_writer_pretty(
+        &mut *out,
+        &serde_json::json!({
+            "stops": outcome.stops,
+            "hunks": outcome.hunks,
+            "replaced": outcome.replaced,
+        }),
+    )?;
+    writeln!(out)?;
+    Ok(())
+}
+
+/// `tuicr review guide show`: print the stored guide, hunks as ids.
+fn show_guide(session: &str, repo: &Path, out: &mut impl Write) -> Result<()> {
+    let store = ReviewStore::new();
+    let session_ref = resolve_session_ref(&store, repo, session)?;
+    let session = store.get_review(&session_ref)?;
+    serde_json::to_writer_pretty(&mut *out, &serde_json::json!({ "guide": session.guide }))?;
+    writeln!(out)?;
+    Ok(())
+}
+
+/// `tuicr review guide clear`: remove the stored guide.
+fn clear_guide(session: &str, repo: &Path, out: &mut impl Write) -> Result<()> {
+    let store = ReviewStore::new();
+    let session_ref = resolve_session_ref(&store, repo, session)?;
+    let cleared = store.clear_guide(&session_ref)?;
+    // Removing the guide can leave a throwaway session empty.
+    storage::delete_session_if_empty_and_inactive(session_ref.path())?;
+    serde_json::to_writer_pretty(&mut *out, &serde_json::json!({ "cleared": cleared }))?;
+    writeln!(out)?;
+    Ok(())
+}
 
 #[derive(Debug, Serialize)]
 struct MarkOutput {
@@ -2726,6 +2835,124 @@ mod tests {
 
         // then the empty ephemeral session goes, like after `review delete`
         assert!(!ensured.path.exists());
+    }
+
+    fn guide_set(input: serde_json::Value) -> ReviewCommand {
+        ReviewCommand::Guide {
+            command: GuideCommand::Set {
+                session: PR_SLUG.to_string(),
+                repo: PathBuf::from("."),
+                username: Some("Claude".to_string()),
+                input: input.to_string(),
+            },
+        }
+    }
+
+    fn guide_show() -> ReviewCommand {
+        ReviewCommand::Guide {
+            command: GuideCommand::Show {
+                session: PR_SLUG.to_string(),
+                repo: PathBuf::from("."),
+            },
+        }
+    }
+
+    fn guide_clear() -> ReviewCommand {
+        ReviewCommand::Guide {
+            command: GuideCommand::Clear {
+                session: PR_SLUG.to_string(),
+                repo: PathBuf::from("."),
+            },
+        }
+    }
+
+    #[test]
+    fn should_set_show_replace_and_clear_a_guide_through_the_cli() {
+        // given a PR session
+        let _dir = with_reviews_dir();
+        let opened = hunks_pr(HEAD_A);
+        let ensured = ensure_pr_session(hunks_pr(HEAD_A), None).unwrap();
+        let a = format!("src/a.rs@{}", key_of(&opened, "src/a.rs", 0));
+        let b = format!("src/b.rs@{}", key_of(&opened, "src/b.rs", 0));
+        let stops = serde_json::json!([
+            {"title": "Logic", "note": "The core.", "hunks": [b.clone()]},
+            {"title": "Wiring", "hunks": [a.clone()]},
+        ]);
+
+        assert_eq!(run_json(guide_show()), serde_json::json!({"guide": null}));
+
+        // when a guide is set
+        let set = run_json(guide_set(
+            serde_json::json!({"overview": " Read b first. ", "stops": stops}),
+        ));
+
+        // then
+        assert_eq!(
+            set,
+            serde_json::json!({"stops": 2, "hunks": 2, "replaced": false})
+        );
+        let shown = run_json(guide_show());
+        assert_eq!(
+            shown,
+            serde_json::json!({"guide": {"by": "Claude", "overview": "Read b first.", "stops": stops}})
+        );
+
+        // when it is set again
+        let again = run_json(guide_set(serde_json::json!({"stops": [stops[0].clone()]})));
+        assert_eq!(
+            again,
+            serde_json::json!({"stops": 1, "hunks": 1, "replaced": true})
+        );
+
+        // when it is cleared
+        assert_eq!(
+            run_json(guide_clear()),
+            serde_json::json!({"cleared": true})
+        );
+        assert!(!ensured.path.exists(), "a session left empty is removed");
+    }
+
+    #[test]
+    fn should_reject_a_bad_guide_without_writing() {
+        let _dir = with_reviews_dir();
+        let opened = hunks_pr(HEAD_A);
+        let ensured = ensure_pr_session(hunks_pr(HEAD_A), None).unwrap();
+        let a = format!("src/a.rs@{}", key_of(&opened, "src/a.rs", 0));
+        run_json(guide_set(
+            serde_json::json!({"stops": [{"title": "A", "hunks": [a.clone()]}]}),
+        ));
+        let bytes = fs::read(&ensured.path).unwrap();
+
+        let unknown_field = run_with_writer(
+            guide_set(
+                serde_json::json!({"stops": [{"title": "A", "hunks": [a.clone()], "order": 1}]}),
+            ),
+            &mut Vec::new(),
+        );
+        let duplicate = run_with_writer(
+            guide_set(serde_json::json!({"stops": [
+                {"title": "A", "hunks": [a.clone()]},
+                {"title": "B", "hunks": [a.clone()]},
+            ]})),
+            &mut Vec::new(),
+        );
+        let unknown_path = run_with_writer(
+            guide_set(serde_json::json!({"stops": [{"title": "A", "hunks": ["src/zzz.rs@k"]}]})),
+            &mut Vec::new(),
+        );
+        let malformed = run_with_writer(
+            guide_set(serde_json::json!({"stops": [{"title": "A", "hunks": ["src/a.rs"]}]})),
+            &mut Vec::new(),
+        );
+
+        let err = unknown_field.unwrap_err().to_string();
+        assert!(err.contains("order"), "{err}");
+        let err = duplicate.unwrap_err().to_string();
+        assert!(err.contains("is in stops 1 and 2"), "{err}");
+        let err = unknown_path.unwrap_err().to_string();
+        assert!(err.contains("src/zzz.rs@k"), "{err}");
+        assert!(matches!(malformed, Err(TuicrError::InvalidInput(_))));
+        assert_eq!(fs::read(&ensured.path).unwrap(), bytes);
     }
 
     #[test]

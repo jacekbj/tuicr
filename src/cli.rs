@@ -471,7 +471,66 @@ pub enum ReviewCommand {
         ids: Vec<String>,
     },
 
+    /// Write, print or remove the review guide: the hunks in the order to read them.
+    Guide {
+        #[command(subcommand)]
+        command: GuideCommand,
+    },
+
     /// Clear all comments and review marks in a persisted session.
+    Clear {
+        /// Session slug from `tuicr review list` (local or PR), or path to a
+        /// session JSON file.
+        #[arg(long, value_name = "SESSION")]
+        session: String,
+
+        /// Repo selector used to resolve a local session slug (path or
+        /// `owner/repo`). PR slugs and JSON paths resolve without it.
+        #[arg(long, value_name = "PATH|OWNER/REPO", default_value = ".")]
+        repo: PathBuf,
+    },
+}
+
+/// `tuicr review guide` subcommands.
+#[derive(Subcommand, Debug, Clone, PartialEq, Eq)]
+pub enum GuideCommand {
+    /// Store a guide, replacing the one there.
+    Set {
+        /// Session slug from `tuicr review list` (local or PR), or path to a
+        /// session JSON file.
+        #[arg(long, value_name = "SESSION")]
+        session: String,
+
+        /// Repo selector used to resolve a local session slug (path or
+        /// `owner/repo`). PR slugs and JSON paths resolve without it.
+        #[arg(long, value_name = "PATH|OWNER/REPO", default_value = ".")]
+        repo: PathBuf,
+
+        /// Name stamped on the guide. Falls back to `"agent"`.
+        #[arg(long, value_name = "NAME")]
+        username: Option<String>,
+
+        /// The guide as JSON: `{"overview": "...", "stops": [{"title": "...",
+        /// "note": "...", "hunks": ["<path>@<hunk key>"]}]}`. Use literal
+        /// JSON, @path/to/file.json, or - for stdin.
+        #[arg(long, value_name = "JSON|@FILE|-")]
+        input: String,
+    },
+
+    /// Print the stored guide.
+    Show {
+        /// Session slug from `tuicr review list` (local or PR), or path to a
+        /// session JSON file.
+        #[arg(long, value_name = "SESSION")]
+        session: String,
+
+        /// Repo selector used to resolve a local session slug (path or
+        /// `owner/repo`). PR slugs and JSON paths resolve without it.
+        #[arg(long, value_name = "PATH|OWNER/REPO", default_value = ".")]
+        repo: PathBuf,
+    },
+
+    /// Remove the stored guide.
     Clear {
         /// Session slug from `tuicr review list` (local or PR), or path to a
         /// session JSON file.
@@ -1786,6 +1845,56 @@ mod tests {
         assert!(err.to_string().contains("short label"), "{err}");
         let err = parse_for_test(&["tuicr", "review", "mark", "--session", "s", "--reason", "r"])
             .expect_err("ids are required");
+        assert_eq!(err.kind(), ErrorKind::MissingRequiredArgument);
+    }
+
+    #[test]
+    fn should_parse_review_guide_set_command() {
+        let parsed = parse_for_test(&[
+            "tuicr",
+            "review",
+            "guide",
+            "set",
+            "--session",
+            "gh:octo/demo/pr/7",
+            "--username",
+            "Claude",
+            "--input",
+            "@guide.json",
+        ])
+        .expect("parse should succeed");
+        assert_eq!(
+            parsed.review_command,
+            Some(ReviewCommand::Guide {
+                command: GuideCommand::Set {
+                    session: "gh:octo/demo/pr/7".to_string(),
+                    repo: PathBuf::from("."),
+                    username: Some("Claude".to_string()),
+                    input: "@guide.json".to_string(),
+                }
+            })
+        );
+    }
+
+    #[test]
+    fn should_parse_review_guide_show_command() {
+        let parsed = parse_for_test(&["tuicr", "review", "guide", "show", "--session", "s"])
+            .expect("parse should succeed");
+        assert_eq!(
+            parsed.review_command,
+            Some(ReviewCommand::Guide {
+                command: GuideCommand::Show {
+                    session: "s".to_string(),
+                    repo: PathBuf::from("."),
+                }
+            })
+        );
+    }
+
+    #[test]
+    fn should_reject_review_guide_set_without_input() {
+        let err = parse_for_test(&["tuicr", "review", "guide", "set", "--session", "s"])
+            .expect_err("--input is required");
         assert_eq!(err.kind(), ErrorKind::MissingRequiredArgument);
     }
 

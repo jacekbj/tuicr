@@ -225,6 +225,7 @@ impl App {
         let current = self.session.clone();
         let base = self.persisted_session_snapshot.clone();
         let marks_before = self.agent_marks_snapshot();
+        let guide_before = self.session.guide.clone();
         let (path, saved, _changed) = crate::persistence::storage::save_session_by_identity(
             &identity,
             cached.as_deref(),
@@ -240,6 +241,7 @@ impl App {
         self.mark_session_saved(path.clone(), saved)?;
         self.mark_current_session_active_at(&path);
         self.rebuild_after_external_merge(&marks_before);
+        self.note_guide_change(guide_before.as_ref());
         Ok(path)
     }
 
@@ -417,6 +419,7 @@ impl App {
         let latest = crate::persistence::storage::load_session(&path)?;
         let before_count = Self::comment_count(&self.session);
         let marks_before = self.agent_marks_snapshot();
+        let guide_before = self.session.guide.clone();
         let changed = Self::merge_external_session_changes(
             &mut self.session,
             &self.persisted_session_snapshot,
@@ -425,6 +428,8 @@ impl App {
         self.observe_persisted_session(Some(path), Some(state), || Ok(latest))?;
         if changed > 0 {
             self.rebuild_after_external_merge(&marks_before);
+            // A guide that changed counted in `changed`: the rows are rebuilt.
+            self.note_guide_change(guide_before.as_ref());
         }
         let after_count = Self::comment_count(&self.session);
         Ok(PersistedReload {
@@ -573,6 +578,12 @@ impl App {
             && current.pr_description_reviewed != latest.pr_description_reviewed
         {
             current.pr_description_reviewed = latest.pr_description_reviewed;
+            changed += 1;
+        }
+
+        // The TUI never edits a guide: take whatever the CLI wrote, as a whole.
+        if current.guide == base.guide && current.guide != latest.guide {
+            current.guide = latest.guide.clone();
             changed += 1;
         }
 
@@ -1040,12 +1051,15 @@ impl App {
 
         // The description and the remote comments are PR metadata, not part
         // of the head's diff, so their reviewed and seen marks carry over to
-        // the new head unconditionally.
+        // the new head unconditionally. The guide carries over too: hunk keys
+        // hash the hunk's content, so stops over unchanged hunks still match
+        // and the rest read as not in view.
         ReviewSession {
             files,
             review_comments,
             pr_description_reviewed: previous.pr_description_reviewed,
             seen_remote_comments: previous.seen_remote_comments.clone(),
+            guide: previous.guide.clone(),
             ..next
         }
     }

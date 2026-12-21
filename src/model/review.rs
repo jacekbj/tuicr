@@ -5,6 +5,7 @@ use std::path::PathBuf;
 
 use super::comment::{Comment, LineSide};
 use super::diff_types::{DiffFile, DiffHunk, FileStatus};
+use super::guide::ReviewGuide;
 use crate::forge::remote_comments::PrCommentsVisibility;
 use crate::forge::traits::PrSessionKey;
 
@@ -496,6 +497,9 @@ pub struct ReviewSession {
     /// new heads unconditionally, like `pr_description_reviewed`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub seen_remote_comments: BTreeMap<String, String>,
+    /// The review guide an agent wrote with `tuicr review guide set`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guide: Option<ReviewGuide>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     #[serde(default)]
@@ -534,6 +538,7 @@ impl ReviewSession {
             commit_selection_range: None,
             pr_description_reviewed: false,
             seen_remote_comments: BTreeMap::new(),
+            guide: None,
             created_at: now,
             updated_at: now,
             review_comments: Vec::new(),
@@ -551,10 +556,11 @@ impl ReviewSession {
             .count()
     }
 
-    /// Reviewed marks, or seen marks on remote or agent comments: state
-    /// worth keeping a session for even without comments.
+    /// Reviewed marks, seen marks on remote or agent comments, or a review
+    /// guide: state worth keeping a session for even without comments.
     pub fn has_reviewed_state(&self) -> bool {
         self.pr_description_reviewed
+            || self.guide.is_some()
             || !self.seen_remote_comments.is_empty()
             || self
                 .files

@@ -264,6 +264,7 @@ fn contexts() -> Vec<Context> {
             in_mode(InputMode::FilePicker),
             picker(A::FilePickerFilter),
         ),
+        Context::new("guide", in_mode(InputMode::Guide), guide()),
         // Text inputs. An open prompt owns the keys, whichever pane has focus.
         Context::new("command line", in_mode(InputMode::Command), command_line()).rest(typed),
         Context::new("search", in_mode(InputMode::Search), prompt()).rest(typed),
@@ -295,6 +296,8 @@ fn review_pane() -> Vec<Row> {
         bind([ch('{')], A::PrevFile),
         bind([ch(']')], A::NextUnreviewedHunk),
         bind([ch('[')], A::PrevUnreviewedHunk),
+        bind([ch('t')], A::NextGuideHunk),
+        bind([ch('T')], A::PrevGuideHunk),
         bind([ch('m')], A::NextComment),
         bind([ch('M')], A::PrevComment),
         bind([ch('u')], A::NextNewComment),
@@ -462,6 +465,16 @@ fn submit_resolver() -> Vec<Row> {
         bind([code(Enter), ch(' ')], A::SubmitResolverToggle),
         bind([ch('s')], A::SubmitResolverAdvance),
         bind([code(Esc)], A::ExitMode),
+    ]
+}
+
+/// The `:guide` popup.
+fn guide() -> Vec<Row> {
+    vec![
+        bind([ch('j'), code(Down)], A::CursorDown(1)),
+        bind([ch('k'), code(Up)], A::CursorUp(1)),
+        bind([code(Enter)], A::SubmitInput),
+        bind([code(Esc), ch('q')], A::ExitMode),
     ]
 }
 

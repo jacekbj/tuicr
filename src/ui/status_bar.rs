@@ -341,6 +341,7 @@ pub fn render_status_bar(frame: &mut Frame, app: &App, area: Rect) {
             InputMode::ThemePicker => " THEME ".to_string(),
             InputMode::FilePicker => " FILES ".to_string(),
             InputMode::AgentMarks => " MARKS ".to_string(),
+            InputMode::Guide => " GUIDE ".to_string(),
         };
 
         let mode_span = Span::styled(mode_str, styles::mode_style(theme));
@@ -404,6 +405,9 @@ pub fn render_status_bar(frame: &mut Frame, app: &App, area: Rect) {
                 InputMode::AgentMarks => Cow::Borrowed(
                     "   j/k move \u{00b7} \u{21b5} jump \u{00b7} x unmark \u{00b7} q/esc close",
                 ),
+                InputMode::Guide => {
+                    Cow::Borrowed("   j/k move \u{00b7} \u{21b5} jump \u{00b7} q/esc close")
+                }
             }
         };
         let hints_span = Span::styled(hints, Style::default().fg(theme.fg_secondary));

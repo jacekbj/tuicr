@@ -24,6 +24,7 @@ Related references: [CONFIG.md](CONFIG.md) for the config file and themes,
 | `tuicr review clearc` | Clear every comment in a session, keeping review marks |
 | `tuicr review watch` | Print each local thread that asks an agent a question and waits for its answer, one JSON line each |
 | `tuicr review clear` | Clear every comment and review mark in a session |
+| `tuicr review guide set\|show\|clear` | Store (`--input <JSON\|@FILE\|->`, replacing), print or remove a session's review guide: the hunks in the order to read them ([REVIEW_CLI.md](REVIEW_CLI.md#a-guide-for-the-reviewer)) |
 | `tuicr update [VERSION]` | Update the installed binary |
 
 `mr` is an alias of `pr`, and `get` an alias of `comments`; they behave

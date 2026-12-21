@@ -34,6 +34,9 @@ tuicr review open 1745 --repo .                       # create a PR's session wi
 tuicr review hunks --session gh:slatedb/slatedb/pr/1745 --unreviewed   # list a PR's hunks
 tuicr review mark --session gh:slatedb/slatedb/pr/1745 --reason Imports <id>...
 tuicr review unmark --session gh:slatedb/slatedb/pr/1745 --reason Imports
+tuicr review guide set --session gh:slatedb/slatedb/pr/1745 --input @guide.json   # reading order
+tuicr review guide show --session gh:slatedb/slatedb/pr/1745
+tuicr review guide clear --session gh:slatedb/slatedb/pr/1745
 ```
 
 All `tuicr review` commands emit JSON by default. Timestamps are RFC3339 strings
@@ -425,6 +428,97 @@ with `R` never has an entry. A PR's new head keeps the agent mark of every hunk 
 the diff. An agent's edit to the session file while the TUI is open merges in like other review
 marks. A session that holds only agent marks counts as having review state, so `unmark` removes
 it when it becomes empty and no TUI has it open, as `delete` does.
+
+## A guide for the reviewer
+
+A reviewer can ask for a pull request in the order its changes matter, from the most important
+to the least, with a short explanation of each part. tuicr does not decide that order: an agent
+writes it into the session as a **guide**. A guide is an overview plus an ordered list of
+**stops**; a stop has a title, a note, and the ids of its hunks (from `review hunks`, so PR
+sessions in practice). tuicr labels the hunks, walks the reviewer through them in the guide's
+order, and shows the notes. The diff and the file tree keep their order: nothing is reordered or
+hidden.
+
+```bash
+tuicr review hunks --session gh:owner/repo/pr/42 --repo /path/to/checkout
+tuicr review guide set --session gh:owner/repo/pr/42 --username "Claude" --input @guide.json
+tuicr review guide show --session gh:owner/repo/pr/42
+tuicr review guide clear --session gh:owner/repo/pr/42
+```
+
+### `review guide set`
+
+`tuicr review guide set --session <SESSION> [--username <NAME>] --input <JSON|@FILE|->`
+
+Stores the guide, **replacing** the one there. `--username` names its author (default `agent`).
+`--input` takes literal JSON, `@path/to/file.json`, or `-` for stdin:
+
+```json
+{
+  "overview": "Adds round tracking to the game loop.",
+  "stops": [
+    { "title": "Round state machine",
+      "note": "The new states and their transitions. Stop 3's handler drives them.",
+      "hunks": ["src/round.rs@hunk-content-v1:1c9e0f6a2b7d4e85:0",
+                "src/round.rs@hunk-content-v1:77aa3b21c0de9f10:1"] },
+    { "title": "Imports",
+      "hunks": ["src/main.rs@hunk-content-v1:9a41c07be2d34f11:0"] }
+  ]
+}
+```
+
+```json
+{ "stops": 2, "hunks": 3, "replaced": false }
+```
+
+`overview` and `note` are optional. Texts are trimmed. Refused, with a message naming the
+offender, and nothing saved:
+
+- a field the payload does not define (a typo such as `"note "` fails instead of being dropped);
+- an id without `@`, or whose path is not a file of the session (up to five are listed);
+- an overview over 2000 characters, a note over 1000;
+- no stops, or more than 50;
+- a title that is empty, longer than 80 characters, or holds a line break;
+- a stop without hunks;
+- a hunk named twice, in one stop or in two (`hunk <id> is in stops 2 and 4`).
+
+A key that the current diff does not hold, on a path the session has, is accepted: the TUI counts
+that hunk as not in view.
+
+### `review guide show` and `review guide clear`
+
+`show` prints `{ "guide": null }`, or the guide in the shape `set` takes plus `by`:
+
+```json
+{ "guide": { "by": "Claude", "overview": "...", "stops": [ { "title": "...", "note": "...", "hunks": ["..."] } ] } }
+```
+
+`clear` prints `{ "cleared": true }` (`false` when there was none). A session left with nothing
+else is then removed when no TUI has it open, as `unmark` does.
+
+### What the reviewer sees
+
+- A message when a guide arrives while the TUI is open: `Claude wrote a guide: 6 stops · :guide
+  opens it` (or `The guide was removed`).
+- Each guide hunk's header ends with a dimmed ` · 2/6 Round state machine`: the stop's number,
+  the number of stops, the title (cut at 40 characters). After an agent's mark label when the hunk
+  has both.
+- `t` jumps to the next hunk in the guide's order that is not reviewed, across files; `T` goes
+  back. The status line says `Stop 2/6 · Round state machine · hunk 1/3`.
+- `:guide` (or `<leader>g`) opens a popup with the overview, one row per stop with its progress,
+  and the selected stop's note; `Enter` jumps to the stop. A last row counts the hunks no stop
+  names.
+
+See [KEYBINDINGS.md](KEYBINDINGS.md#review-guide).
+
+### How the guide is stored
+
+The session gets a `guide` field in the shape `show` prints, omitted when there is none. `review
+clear` and `clearc` keep it: only `guide clear` removes it. A session that holds only a guide
+counts as having review state. The TUI never edits a guide, so when the CLI writes one while the
+TUI is open, the TUI takes the CLI's version whole, and the TUI's own saves do not overwrite it.
+A PR's new head keeps the guide: hunk keys hash the hunk's content, so stops over unchanged hunks
+still match and the rest read as not in view. Run `guide set` again after the head moves.
 
 ## JSON Input
 

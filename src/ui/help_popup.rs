@@ -221,6 +221,13 @@ pub(crate) fn help_lines(
         ]),
         Line::from(vec![
             Span::styled(
+                "  t/T       ",
+                Style::default().add_modifier(Modifier::BOLD),
+            ),
+            Span::raw("Jump to next/prev unreviewed hunk in the review guide's order"),
+        ]),
+        Line::from(vec![
+            Span::styled(
                 "  m/M       ",
                 Style::default().add_modifier(Modifier::BOLD),
             ),
@@ -316,6 +323,13 @@ pub(crate) fn help_lines(
                 Style::default().add_modifier(Modifier::BOLD),
             ),
             Span::raw("Pick a file from a popup and jump to it (`/` filters)"),
+        ]),
+        Line::from(vec![
+            Span::styled(
+                format!("  {leader}g        "),
+                Style::default().add_modifier(Modifier::BOLD),
+            ),
+            Span::raw("Open the review guide (also `:guide`)"),
         ]),
         Line::from(vec![
             Span::styled(
@@ -985,6 +999,13 @@ pub(crate) fn help_lines(
             Span::raw(
                 "Hunks agents marked reviewed, in batches; Enter jumps, x unmarks, j/k select",
             ),
+        ]),
+        Line::from(vec![
+            Span::styled(
+                "  :guide    ",
+                Style::default().add_modifier(Modifier::BOLD),
+            ),
+            Span::raw("The review guide's stops in order, with notes; Enter jumps, j/k select"),
         ]),
         Line::from(vec![
             Span::styled(

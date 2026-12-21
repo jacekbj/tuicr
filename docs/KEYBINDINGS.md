@@ -21,6 +21,8 @@ Full reference. Press `?` inside tuicr for an in-app version of this list.
 | `{` / `}` | Jump to previous / next file |
 | `<leader>p` | Open the file picker (see below) |
 | `[` / `]` | Jump to previous / next hunk still to review, skipping hunks marked with `R` and reviewed files (`:prev-hunk` / `:next-hunk` stop on every hunk shown, marked or not) |
+| `t` / `T` | Jump to the next / previous hunk still to review in the review guide's order, across files (see [Review guide](#review-guide)) |
+| `<leader>g` | Open the review guide (`:guide`) |
 | `m` / `M` | Jump to next / previous comment, PR conversation comments included; they stop on folded bot comments and skip comments by hidden authors |
 | `u` / `U` | Jump to next / previous comment not yet marked seen (`s`), wrapping around: remote comments, and local comments someone else wrote ([REVIEW_CLI.md](REVIEW_CLI.md#new-and-seen-agent-comments)) |
 | `/` | Search within diff (case-insensitive regex); matches on diff content are highlighted and the status bar shows the `[current/total]` position (headers, comments, and PR info are searchable but not highlighted). A folded bot comment matches on its full text (the hit lands on its stub); a comment by a hidden author never matches |
@@ -138,6 +140,23 @@ side the comment was made on): a load, a reload, an external merge or a comment 
 hunk, with the message `Reopened 2 agent-marked hunks that have comments`; your own `R` marks stay.
 When marks arrive while tuicr is open, the status line says so (`Claude marked 14 hunks reviewed ·
 :marks lists them`) and the cursor keeps its place.
+
+### Review guide
+
+An agent can write a reading order into the review (`tuicr review guide set`, see
+[REVIEW_CLI.md](REVIEW_CLI.md#a-guide-for-the-reviewer)): stops, most important first, each with a
+title, a note and its hunks. The diff and the tree keep their order. Each guide hunk's header ends
+with its stop, dimmed: `@@ -1,4 +1,5 @@ · 2/6 Round state machine` (after an agent's mark label when
+it has one). `t` jumps to the next hunk of the guide that is not reviewed (by `R`, or by `r` on its
+file), in the guide's order and across files, and the status line says where you are: `Stop 2/6 ·
+Round state machine · hunk 1/3`. `T` goes back. Both start from the guide hunk under the cursor, or
+from the start (the end for `T`) when the cursor is on none, and stop at the end without wrapping.
+Like a `:marks` jump, they reveal a folded hunk and leave single-file view. Hunks the guide does not
+name are not visited; `]` walks them. `:guide` (or `<leader>g`) opens a popup with the overview, a row
+per stop (`✓ 1. Schema change   2/2 reviewed`, with `· 2 not in this view` for hunks this diff does
+not hold), a last row for the hunks no stop names, and the selected stop's note; it opens on the
+stop under the cursor. When a guide arrives while tuicr is open, the status line says so (`Claude
+wrote a guide: 6 stops · :guide opens it`).
 
 ### Filtering
 
@@ -386,6 +405,7 @@ In command mode,
 | `:theme` | Open the runtime theme picker (live preview; `/` filters, `Enter` keeps it for the session, `Esc` reverts) |
 | `:theme <name>` | Apply `<name>` for this session directly, without opening the picker |
 | `:focus` (`:f`) | Toggle single-file view |
+| `:guide` | Open the review guide an agent wrote: the overview, one row per stop with its progress (`  2. Round state machine   1/3 reviewed`), a row for the hunks no stop names, and the selected stop's note; `j`/`k` select, `Enter` jumps to the stop's first hunk still to review (its first when all are), revealing it, `Esc` / `q` close. Also `<leader>g` (`guide`) |
 | `:next-hunk` / `:prev-hunk` | Jump to the next / previous hunk shown, marked with `R` or not (`]` / `[` skip marked ones); like `]` / `[`, they pass over collapsed files |
 | `:stage` | Stage reviewed files (unstaged diffs only) |
 | `:vim` (`:set vim!`) / `:novim` (`:set novim`) / `:set vim` | Toggle / disable / enable vim modal editing in the comment box (overrides `comment_vim`) |

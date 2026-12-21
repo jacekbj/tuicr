@@ -1099,7 +1099,7 @@ impl App {
 
     /// Hunk navigation is a deliberate move, not a continuation of a
     /// boundary walk: clear any in-flight cursor-walk arming.
-    fn disarm_cursor_walk(&mut self) {
+    pub(in crate::app) fn disarm_cursor_walk(&mut self) {
         self.primed_walk_next = false;
         self.primed_walk_prev = false;
         self.down_released_since_arm = false;

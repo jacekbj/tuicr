@@ -36,6 +36,7 @@ pub enum KeyContext {
     ThemePicker,
     FilePicker,
     AgentMarks,
+    Guide,
 }
 
 impl KeyContext {
@@ -58,6 +59,7 @@ impl KeyContext {
         KeyContext::ThemePicker,
         KeyContext::FilePicker,
         KeyContext::AgentMarks,
+        KeyContext::Guide,
     ];
 
     /// The name used in config tables (`[keys.file-tree]`).
@@ -81,6 +83,7 @@ impl KeyContext {
             KeyContext::ThemePicker => "theme-picker",
             KeyContext::FilePicker => "file-picker",
             KeyContext::AgentMarks => "agent-marks",
+            KeyContext::Guide => "guide",
         }
     }
 
@@ -167,6 +170,9 @@ pub const DEFAULT_BINDINGS: &[Binding] = &[
     // `[` / `]` skip hunks marked reviewed; `:next-hunk` / `:prev-hunk` stop on every hunk.
     B::new(K::Normal, "<*-]>", A::NextUnreviewedHunk),
     B::new(K::Normal, "<*-[>", A::PrevUnreviewedHunk),
+    // `t` / `T` walk the unreviewed hunks of the review guide, in its order.
+    B::new(K::Normal, "t", A::NextGuideHunk),
+    B::new(K::Normal, "<*-T>", A::PrevGuideHunk),
     B::new(K::Normal, "m", A::NextComment),
     B::new(K::Normal, "<*-M>", A::PrevComment),
     // Like `m` / `M`, stopping only on comments not yet marked seen (`s`).
@@ -227,6 +233,7 @@ pub const DEFAULT_BINDINGS: &[Binding] = &[
     B::new(K::Normal, "<leader><*-f>", A::ToggleSingleFileView),
     B::new(K::Normal, "<leader><*-n>", A::ToggleRelativeNumber),
     B::new(K::Normal, "<leader><*-p>", A::FilePicker),
+    B::new(K::Normal, "<leader><*-g>", A::Guide),
     B::new(K::Normal, "<leader><*-v>", A::EditFileSplitRight),
     B::new(K::Normal, "<leader><*-x>", A::EditFileSplitDown),
     // The tree claims these; the diff keeps `i` = edit comment, `e` = edit file, `/` = search.
@@ -391,6 +398,13 @@ pub const DEFAULT_BINDINGS: &[Binding] = &[
     B::new(K::AgentMarks, "x", A::UnmarkAgentMarks),
     B::new(K::AgentMarks, "<Esc>", A::ExitMode),
     B::new(K::AgentMarks, "q", A::ExitMode),
+    B::new(K::Guide, "j", A::CursorDown(1)),
+    B::new(K::Guide, "<Down>", A::CursorDown(1)),
+    B::new(K::Guide, "k", A::CursorUp(1)),
+    B::new(K::Guide, "<Up>", A::CursorUp(1)),
+    B::new(K::Guide, "<CR>", A::SubmitInput),
+    B::new(K::Guide, "<Esc>", A::ExitMode),
+    B::new(K::Guide, "q", A::ExitMode),
 ];
 
 /// Outcome of feeding one key into [`Keymap::resolve`].
@@ -685,6 +699,18 @@ mod tests {
 
     fn defaults() -> Keymap {
         Keymap::with_defaults(DEFAULT_LEADER_KEY)
+    }
+
+    #[test]
+    fn should_open_the_guide_with_leader_g_in_every_pane() {
+        let keymap = defaults();
+        for pane in [K::Diff, K::FileTree, K::Comments] {
+            assert_eq!(
+                run(&keymap, pane, "<leader>g"),
+                Resolution::Run(A::Guide),
+                "{pane:?}"
+            );
+        }
     }
 
     #[test]

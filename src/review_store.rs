@@ -4,7 +4,7 @@ use chrono::{DateTime, Utc};
 
 use crate::error::{Result, TuicrError};
 use crate::model::{
-    AgentUnmark, ClearScope, Comment, CommentType, LineRange, LineSide, ReviewSession,
+    AgentUnmark, ClearScope, Comment, CommentType, LineRange, LineSide, ReviewGuide, ReviewSession,
 };
 use crate::persistence::manifest::{ManifestEntry, ManifestKind};
 use crate::persistence::storage;
@@ -208,6 +208,32 @@ impl ReviewStore {
                 unmark_hunks_in_session(session, selector)
             })?;
         Ok(outcome)
+    }
+
+    /// Store a review guide, replacing the one there, and save the session.
+    /// See [`set_guide_in_session`].
+    pub fn set_guide(
+        &self,
+        session_ref: &SessionRef,
+        guide: ReviewGuide,
+    ) -> Result<SetGuideOutcome> {
+        let reviews_dir = self.reviews_dir()?;
+        let (_session, outcome) =
+            storage::update_session_in_dir(session_ref.path(), &reviews_dir, |session| {
+                set_guide_in_session(session, guide)
+            })?;
+        Ok(outcome)
+    }
+
+    /// Remove the review guide and save the session. Returns whether there
+    /// was one.
+    pub fn clear_guide(&self, session_ref: &SessionRef) -> Result<bool> {
+        let reviews_dir = self.reviews_dir()?;
+        let (_session, cleared) =
+            storage::update_session_in_dir(session_ref.path(), &reviews_dir, |session| {
+                Ok(clear_guide_in_session(session))
+            })?;
+        Ok(cleared)
     }
 
     /// Delete a persisted session and prune its manifest entry, unless a
@@ -531,6 +557,63 @@ pub fn unmark_hunks_in_session(
         UnmarkSelector::All => outcome.unmarked = session.unmark_agent_hunks(None),
     }
     Ok(outcome)
+}
+
+/// Result of [`set_guide_in_session`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SetGuideOutcome {
+    pub stops: usize,
+    pub hunks: usize,
+    /// Whether the session held a guide that this one replaced.
+    pub replaced: bool,
+}
+
+/// Store `guide` in the session, replacing the one there. Every hunk's path
+/// must be a file of the session; otherwise nothing changes. A key the diff
+/// does not hold is accepted: the TUI shows that hunk as not in view.
+pub fn set_guide_in_session(
+    session: &mut ReviewSession,
+    guide: ReviewGuide,
+) -> Result<SetGuideOutcome> {
+    const SHOWN: usize = 5;
+    let unknown: Vec<String> = guide
+        .stops()
+        .iter()
+        .flat_map(|stop| &stop.hunks)
+        .filter(|hunk| !session.files.contains_key(&hunk.path))
+        .map(|hunk| hunk.id())
+        .collect();
+    if !unknown.is_empty() {
+        let mut listed = unknown
+            .iter()
+            .take(SHOWN)
+            .map(|id| format!("'{id}'"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        if unknown.len() > SHOWN {
+            listed.push_str(&format!(" and {} more", unknown.len() - SHOWN));
+        }
+        return Err(TuicrError::InvalidInput(format!(
+            "the session has no file for {listed}: take the ids from `tuicr review hunks`"
+        )));
+    }
+    let outcome = SetGuideOutcome {
+        stops: guide.stops().len(),
+        hunks: guide.hunk_count(),
+        replaced: session.guide.is_some(),
+    };
+    session.guide = Some(guide);
+    session.updated_at = Utc::now();
+    Ok(outcome)
+}
+
+/// Remove the session's guide. Returns whether there was one.
+pub fn clear_guide_in_session(session: &mut ReviewSession) -> bool {
+    let cleared = session.guide.take().is_some();
+    if cleared {
+        session.updated_at = Utc::now();
+    }
+    cleared
 }
 
 fn file_review_mut<'a>(
@@ -929,6 +1012,94 @@ mod tests {
             .unwrap();
         assert_eq!(unmarked.unmarked, 1);
         assert!(!store.get_review(&session_ref).unwrap().has_reviewed_state());
+    }
+
+    fn guide(ids: &[&str]) -> ReviewGuide {
+        let stops = ids
+            .iter()
+            .map(|id| crate::model::GuideStop {
+                title: format!("Stop {id}"),
+                note: String::new(),
+                hunks: vec![crate::model::GuideHunk::parse(id).unwrap()],
+            })
+            .collect();
+        ReviewGuide::new("Claude", "", stops).unwrap()
+    }
+
+    #[test]
+    fn should_set_replace_and_clear_a_guide() {
+        let mut session = test_session(PathBuf::from("/repo"));
+
+        let set = set_guide_in_session(&mut session, guide(&["src/main.rs@a"])).unwrap();
+        assert_eq!(
+            set,
+            SetGuideOutcome {
+                stops: 1,
+                hunks: 1,
+                replaced: false
+            }
+        );
+        let replaced =
+            set_guide_in_session(&mut session, guide(&["src/main.rs@a", "src/main.rs@b"])).unwrap();
+        assert_eq!(
+            replaced,
+            SetGuideOutcome {
+                stops: 2,
+                hunks: 2,
+                replaced: true
+            }
+        );
+        assert_eq!(session.guide.as_ref().unwrap().stops().len(), 2);
+
+        assert!(clear_guide_in_session(&mut session));
+        assert!(session.guide.is_none());
+        assert!(!clear_guide_in_session(&mut session));
+    }
+
+    #[test]
+    fn should_refuse_a_guide_with_an_unknown_path_leaving_the_session_alone() {
+        let mut session = test_session(PathBuf::from("/repo"));
+        set_guide_in_session(&mut session, guide(&["src/main.rs@a"])).unwrap();
+
+        let err = set_guide_in_session(&mut session, guide(&["src/main.rs@b", "src/other.rs@c"]))
+            .unwrap_err()
+            .to_string();
+
+        assert!(err.contains("'src/other.rs@c'"), "{err}");
+        assert!(
+            err.contains("take the ids from `tuicr review hunks`"),
+            "{err}"
+        );
+        assert!(!err.contains("src/main.rs@b"), "{err}");
+        assert_eq!(session.guide, Some(guide(&["src/main.rs@a"])));
+    }
+
+    #[test]
+    fn should_keep_the_guide_when_comments_and_marks_are_cleared() {
+        let mut session = test_session(PathBuf::from("/repo"));
+        set_guide_in_session(&mut session, guide(&["src/main.rs@a"])).unwrap();
+
+        session.clear_comments(ClearScope::CommentsAndReviewed);
+
+        assert!(session.guide.is_some());
+    }
+
+    #[test]
+    fn should_save_and_clear_a_guide_through_the_store() {
+        let temp = tempdir().unwrap();
+        let store = ReviewStore::with_reviews_dir(temp.path().join("reviews"));
+        let session_ref = store
+            .save_review(&test_session(PathBuf::from("/repo")))
+            .unwrap();
+
+        store
+            .set_guide(&session_ref, guide(&["src/main.rs@a"]))
+            .unwrap();
+        let loaded = store.get_review(&session_ref).unwrap();
+        assert_eq!(loaded.guide, Some(guide(&["src/main.rs@a"])));
+
+        assert!(store.clear_guide(&session_ref).unwrap());
+        assert!(store.get_review(&session_ref).unwrap().guide.is_none());
     }
 
     #[test]
